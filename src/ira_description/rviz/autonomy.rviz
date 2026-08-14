@@ -1,0 +1,125 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded: ~
+    Tree Height: 700
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Name: root
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 40
+      Color: 60; 60; 60
+      Reference Frame: map
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+      Visual Enabled: true
+      Collision Enabled: false
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Marker Scale: 0.6
+      Show Axes: true
+      Show Names: false
+    - Class: rviz_default_plugins/Map
+      Name: StaticMap
+      Enabled: true
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color Scheme: map
+      Alpha: 0.75
+    - Class: rviz_default_plugins/Map
+      Name: CoverageGrid
+      Enabled: true
+      Topic:
+        Value: /coverage/grid
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color Scheme: costmap
+      Alpha: 0.55
+    - Class: rviz_default_plugins/LaserScan
+      Name: LaserScan
+      Enabled: true
+      Topic:
+        Value: /scan
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+      Size (m): 0.04
+      Style: Points
+      Color: 255; 200; 40
+      Color Transformer: FlatColor
+    - Class: rviz_default_plugins/Path
+      Name: CoveragePlan
+      Enabled: true
+      Topic:
+        Value: /plan
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+      Color: 40; 200; 255
+      Line Style: Lines
+    - Class: rviz_default_plugins/PoseWithCovariance
+      Name: LocalizationPose
+      Enabled: true
+      Topic:
+        Value: /localization/pose
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+      Covariance:
+        Value: true
+        Position:
+          Alpha: 0.3
+          Color: 255; 40; 40
+      Color: 255; 100; 0
+    - Class: rviz_default_plugins/MarkerArray
+      Name: DynamicObjects
+      Enabled: true
+      Topic:
+        Value: /dynamic_objects
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/MarkerArray
+      Name: SimActors
+      Enabled: true
+      Topic:
+        Value: /sim/actors
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+  Global Options:
+    Background Color: 25; 25; 28
+    Fixed Frame: map
+    Frame Rate: 20
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: TopDown
+      Angle: 0
+      Scale: 28
+      Target Frame: map
+      X: 12
+      Y: 8
+    Saved: ~
+Window Geometry:
+  Height: 1000
+  Width: 1600
+  Hide Left Dock: false
+  Hide Right Dock: true

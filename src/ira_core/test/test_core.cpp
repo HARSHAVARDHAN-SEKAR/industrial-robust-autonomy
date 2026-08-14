@@ -1,0 +1,715 @@
+// Copyright 2026 Harshavardhan Sekar. Apache-2.0
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <vector>
+
+#include "ira_core/controller.hpp"
+#include "ira_core/coverage.hpp"
+#include "ira_core/estimator.hpp"
+#include "ira_core/grid_map.hpp"
+#include "ira_core/lifelong_map.hpp"
+#include "ira_core/localization_health.hpp"
+#include "ira_core/row_navigation.hpp"
+
+using namespace ira_core;  // NOLINT
+
+namespace
+{
+
+/// A 10 x 8 m room with walls and two obstacles.
+GridMap makeRoom()
+{
+  const double res = 0.05;
+  GridMap map(static_cast<int>(10.0 / res), static_cast<int>(8.0 / res), res, 0.0, 0.0);
+  for (int y = 0; y < map.height(); ++y) {
+    for (int x = 0; x < map.width(); ++x) {
+      const bool wall = (x < 4 || y < 4 || x >= map.width() - 4 || y >= map.height() - 4);
+      map.set(x, y, wall ? CELL_OCCUPIED : CELL_FREE);
+    }
+  }
+  // A table at (3,3)-(4,4) and a shelf at (7,5)-(8,6).
+  for (double wx = 3.0; wx < 4.0; wx += res) {
+    for (double wy = 3.0; wy < 4.0; wy += res) {
+      int mx, my;
+      if (map.worldToMap(wx, wy, mx, my)) {map.set(mx, my, CELL_OCCUPIED);}
+    }
+  }
+  for (double wx = 7.0; wx < 8.0; wx += res) {
+    for (double wy = 5.0; wy < 6.0; wy += res) {
+      int mx, my;
+      if (map.worldToMap(wx, wy, mx, my)) {map.set(mx, my, CELL_OCCUPIED);}
+    }
+  }
+  return map;
+}
+
+LaserScan2D simulateScan(const GridMap & map, const Pose2D & pose, int beams = 180)
+{
+  LaserScan2D scan;
+  scan.angle_min = -M_PI;
+  scan.angle_increment = 2.0 * M_PI / static_cast<double>(beams);
+  scan.range_min = 0.10;
+  scan.range_max = 12.0;
+  scan.ranges.resize(static_cast<size_t>(beams));
+  for (int i = 0; i < beams; ++i) {
+    const double a = pose.theta + scan.angle_min + i * scan.angle_increment;
+    scan.ranges[static_cast<size_t>(i)] = map.castRay(pose.x, pose.y, a, scan.range_max);
+  }
+  return scan;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- grid map --
+
+TEST(GridMap, WorldMapRoundTrip)
+{
+  GridMap map(100, 100, 0.05, -2.0, -3.0);
+  int mx = 0, my = 0;
+  ASSERT_TRUE(map.worldToMap(0.0, 0.0, mx, my));
+  double wx = 0.0, wy = 0.0;
+  map.mapToWorld(mx, my, wx, wy);
+  EXPECT_NEAR(wx, 0.0, map.resolution());
+  EXPECT_NEAR(wy, 0.0, map.resolution());
+}
+
+TEST(GridMap, OutOfBoundsBehavesLikeWall)
+{
+  GridMap map(10, 10, 0.1, 0.0, 0.0);
+  for (auto & c : map.mutableData()) {c = CELL_FREE;}
+  EXPECT_TRUE(map.isOccupied(-5.0, -5.0));
+  EXPECT_FALSE(map.isOccupied(0.5, 0.5));
+}
+
+TEST(GridMap, RayCastHitsWall)
+{
+  const auto map = makeRoom();
+  // Facing +x from the middle of the room; the far wall is at x ~= 9.8.
+  const double r = map.castRay(5.0, 1.0, 0.0, 20.0);
+  EXPECT_GT(r, 4.0);
+  EXPECT_LT(r, 5.2);
+}
+
+TEST(LikelihoodField, DistanceIncreasesAwayFromWall)
+{
+  const auto map = makeRoom();
+  LikelihoodField field(map, 0.2);
+  ASSERT_TRUE(field.valid());
+  const double near_wall = field.distanceAt(0.25, 4.0);
+  const double mid_room = field.distanceAt(5.0, 1.5);
+  EXPECT_LT(near_wall, mid_room);
+  EXPECT_GT(field.likelihoodAt(0.05, 4.0), field.likelihoodAt(5.0, 1.5));
+}
+
+// --------------------------------------------------------------- estimator --
+
+TEST(PoseEkf, PredictIntegratesMotion)
+{
+  PoseEkf ekf;
+  ekf.reset(Pose2D(0.0, 0.0, 0.0));
+  for (int i = 0; i < 100; ++i) {ekf.predict(1.0, 0.0, 0.01);}
+  const auto p = ekf.pose();
+  EXPECT_NEAR(p.x, 1.0, 1e-6);
+  EXPECT_NEAR(p.y, 0.0, 1e-6);
+}
+
+TEST(PoseEkf, CovarianceGrowsWithoutCorrection)
+{
+  PoseEkf ekf;
+  ekf.reset(Pose2D(0, 0, 0));
+  const double t0 = ekf.covarianceTrace();
+  for (int i = 0; i < 200; ++i) {ekf.predict(0.5, 0.1, 0.02);}
+  EXPECT_GT(ekf.covarianceTrace(), t0);
+}
+
+TEST(PoseEkf, PoseUpdateShrinksCovariance)
+{
+  PoseEkf ekf;
+  ekf.reset(Pose2D(0, 0, 0));
+  for (int i = 0; i < 200; ++i) {ekf.predict(0.5, 0.1, 0.02);}
+  const double before = ekf.covarianceTrace();
+  ekf.updatePose(ekf.pose(), 0.02, 0.01);
+  EXPECT_LT(ekf.covarianceTrace(), before);
+}
+
+TEST(PoseEkf, SlipInflatesProcessNoise)
+{
+  PoseEkf a, b;
+  a.reset(Pose2D(0, 0, 0));
+  b.reset(Pose2D(0, 0, 0));
+  for (int i = 0; i < 50; ++i) {
+    a.predict(0.5, 0.0, 0.02, 1.0);
+    b.predict(0.5, 0.0, 0.02, 5.0);
+  }
+  EXPECT_GT(b.covarianceTrace(), a.covarianceTrace());
+}
+
+TEST(SlipDetector, DetectsWheelGyroDisagreement)
+{
+  SlipDetector d;
+  for (int i = 0; i < 100; ++i) {d.update(0.5, 0.5, 0.4, 0.02);}
+  EXPECT_LT(d.slip(), 0.1);
+  for (int i = 0; i < 100; ++i) {d.update(0.8, 0.0, 0.4, 0.02);}
+  EXPECT_GT(d.slip(), 0.5);
+  EXPECT_GT(d.covarianceInflation(), 2.0);
+}
+
+TEST(ScanMatcher, RecoversSmallOffset)
+{
+  const auto map = makeRoom();
+  LikelihoodField field(map, 0.2);
+  const Pose2D truth(5.0, 4.0, 0.3);
+  const auto scan = simulateScan(map, truth, 240);
+
+  const Pose2D guess(5.0 + 0.18, 4.0 - 0.15, 0.3 + 0.10);
+  const auto res = matchScan(scan, guess, field, 0.35, 0.20);
+
+  EXPECT_TRUE(res.converged);
+  EXPECT_LT(std::hypot(res.pose.x - truth.x, res.pose.y - truth.y), 0.12);
+  EXPECT_LT(std::fabs(angleDiff(res.pose.theta, truth.theta)), 0.10);
+}
+
+TEST(ScanMatcher, GlobalRelocalizationAfterKidnap)
+{
+  const auto map = makeRoom();
+  LikelihoodField field(map, 0.25);
+  const Pose2D truth(2.0, 6.0, -1.2);
+  const auto scan = simulateScan(map, truth, 360);
+
+  const auto res = globalRelocalize(scan, map, field, 0.5, 32);
+  EXPECT_TRUE(res.converged);
+  EXPECT_LT(std::hypot(res.pose.x - truth.x, res.pose.y - truth.y), 0.5);
+}
+
+// ------------------------------------------------------- health supervisor --
+
+TEST(HealthSupervisor, NominalSignalsGiveHighScore)
+{
+  LocalizationHealthSupervisor sup;
+  LocalizationSignals sig;
+  sig.lidar_match_score = 0.75;
+  sig.lidar_valid_ratio = 0.95;
+  sig.pose_covariance_trace = 0.02;
+  sig.map_consistency = 0.95;
+  HealthReport rep;
+  for (int i = 0; i < 50; ++i) {rep = sup.update(sig, 0.1);}
+  EXPECT_GT(rep.score, 0.8);
+  EXPECT_EQ(rep.state, HealthState::EXCELLENT);
+  EXPECT_NEAR(rep.action.speed_scale, 1.0, 1e-9);
+}
+
+TEST(HealthSupervisor, LidarLossDrivesScoreDown)
+{
+  LocalizationHealthSupervisor sup;
+  LocalizationSignals good;
+  good.lidar_match_score = 0.75;
+  good.lidar_valid_ratio = 0.95;
+  good.pose_covariance_trace = 0.02;
+  good.map_consistency = 0.95;
+  for (int i = 0; i < 30; ++i) {sup.update(good, 0.1);}
+
+  LocalizationSignals dead = good;
+  dead.lidar_match_score = 0.02;
+  dead.lidar_valid_ratio = 0.0;
+  dead.pose_covariance_trace = 0.9;
+  dead.map_consistency = 0.1;
+  dead.seconds_since_correction = 12.0;
+
+  HealthReport rep;
+  for (int i = 0; i < 60; ++i) {rep = sup.update(dead, 0.1);}
+  EXPECT_LT(rep.score, 0.3);
+  EXPECT_TRUE(rep.action.pause_mission);
+  EXPECT_TRUE(rep.action.trigger_relocalization);
+  EXPECT_NEAR(rep.action.speed_scale, 0.0, 1e-9);
+}
+
+TEST(HealthSupervisor, VetoPreventsGoodOdometryMaskingDeadLidar)
+{
+  // Everything perfect except the LiDAR and the covariance.
+  LocalizationHealthSupervisor sup;
+  LocalizationSignals sig;
+  sig.lidar_match_score = 0.0;
+  sig.lidar_valid_ratio = 0.0;
+  sig.imu_innovation = 0.0;
+  sig.wheel_slip = 0.0;
+  sig.pose_covariance_trace = 1.4;
+  sig.map_consistency = 1.0;
+  sig.loop_closure_quality = 1.0;
+  HealthReport rep;
+  for (int i = 0; i < 60; ++i) {rep = sup.update(sig, 0.1);}
+  EXPECT_LT(rep.score, 0.45) << "veto term must stop healthy odometry hiding a dead lidar";
+}
+
+TEST(HealthSupervisor, GnssOutageOnlyPenalisesOutdoorProfile)
+{
+  LocalizationSignals indoor;
+  indoor.lidar_match_score = 0.7;
+  indoor.lidar_valid_ratio = 0.9;
+  indoor.pose_covariance_trace = 0.05;
+  indoor.gnss_expected = false;
+  indoor.gnss_available = false;
+
+  LocalizationSignals outdoor = indoor;
+  outdoor.gnss_expected = true;
+
+  LocalizationHealthSupervisor a, b;
+  HealthReport ra, rb;
+  for (int i = 0; i < 40; ++i) {
+    ra = a.update(indoor, 0.1);
+    rb = b.update(outdoor, 0.1);
+  }
+  EXPECT_GT(ra.score, rb.score);
+}
+
+TEST(HealthSupervisor, DegradesFastRecoversSlow)
+{
+  LocalizationHealthSupervisor sup;
+  LocalizationSignals good;
+  good.lidar_match_score = 0.8;
+  good.lidar_valid_ratio = 1.0;
+  good.pose_covariance_trace = 0.01;
+  good.map_consistency = 1.0;
+  for (int i = 0; i < 40; ++i) {sup.update(good, 0.1);}
+
+  LocalizationSignals bad = good;
+  bad.lidar_match_score = 0.05;
+  bad.lidar_valid_ratio = 0.05;
+  bad.pose_covariance_trace = 1.0;
+
+  double after_bad = 0.0;
+  for (int i = 0; i < 5; ++i) {after_bad = sup.update(bad, 0.1).score;}
+  const double dropped = 1.0 - after_bad;
+
+  double after_good = after_bad;
+  for (int i = 0; i < 5; ++i) {after_good = sup.update(good, 0.1).score;}
+  const double regained = after_good - after_bad;
+
+  EXPECT_GT(dropped, regained) << "recovery must be slower than degradation";
+}
+
+// ----------------------------------------------------------------- coverage --
+
+TEST(CoveragePlanner, GeneratesLanesOverFreeSpace)
+{
+  const auto map = makeRoom();
+  CoverageConfig cfg;
+  cfg.tool_width = 0.5;
+  cfg.robot_radius = 0.3;
+  CoveragePlanner planner(cfg);
+  planner.plan(map);
+
+  EXPECT_GT(planner.waypoints().size(), 100u);
+  EXPECT_GT(planner.laneCount(), 5);
+  EXPECT_GT(planner.stats().total_cells, 1000u);
+
+  // No waypoint may sit inside an inflated obstacle.
+  for (const auto & wp : planner.waypoints()) {
+    EXPECT_TRUE(planner.inflatedMap().isFree(wp.x, wp.y))
+      << "waypoint (" << wp.x << ", " << wp.y << ") is not in safe free space";
+  }
+}
+
+TEST(CoveragePlanner, LanesAlternateDirection)
+{
+  const auto map = makeRoom();
+  CoveragePlanner planner;
+  planner.plan(map);
+  const auto & wps = planner.waypoints();
+  ASSERT_GT(wps.size(), 20u);
+  // Collect the net x-motion per lane; consecutive lanes should not all agree.
+  std::vector<double> lane_dir;
+  int cur = wps[0].lane;
+  double start_x = wps[0].x, end_x = wps[0].x;
+  for (const auto & wp : wps) {
+    if (wp.lane != cur) {
+      lane_dir.push_back(end_x - start_x);
+      cur = wp.lane;
+      start_x = wp.x;
+    }
+    end_x = wp.x;
+  }
+  lane_dir.push_back(end_x - start_x);
+  ASSERT_GT(lane_dir.size(), 3u);
+  bool has_pos = false, has_neg = false;
+  for (double d : lane_dir) {
+    if (d > 0.5) {has_pos = true;}
+    if (d < -0.5) {has_neg = true;}
+  }
+  EXPECT_TRUE(has_pos && has_neg) << "boustrophedon must sweep in both directions";
+}
+
+TEST(CoveragePlanner, FollowingThePlanCoversTheRoom)
+{
+  const auto map = makeRoom();
+  CoverageConfig cfg;
+  cfg.tool_width = 0.6;
+  cfg.robot_radius = 0.25;
+  cfg.lane_overlap = 0.15;
+  CoveragePlanner planner(cfg);
+  planner.plan(map);
+  for (const auto & wp : planner.waypoints()) {planner.markCovered(wp.x, wp.y);}
+  EXPECT_GT(planner.stats().coveragePercent(), 80.0);
+}
+
+TEST(CoveragePlanner, BlockedLaneIsSkippedAndRetryable)
+{
+  const auto map = makeRoom();
+  CoveragePlanner planner;
+  planner.plan(map);
+  ASSERT_GT(planner.laneCount(), 2);
+
+  planner.markLaneBlocked(1);
+  EXPECT_TRUE(planner.isLaneBlocked(1));
+
+  // Find the first waypoint of lane 1, then make sure we skip past it.
+  size_t first_lane1 = 0;
+  while (first_lane1 < planner.waypoints().size() &&
+    planner.waypoints()[first_lane1].lane != 1) {++first_lane1;}
+  ASSERT_LT(first_lane1, planner.waypoints().size());
+  const size_t next = planner.nextUnblockedIndex(first_lane1);
+  EXPECT_NE(planner.waypoints()[next].lane, 1);
+
+  EXPECT_EQ(planner.firstRetryIndex(), first_lane1);
+  planner.clearLaneBlocked(1);
+  EXPECT_FALSE(planner.isLaneBlocked(1));
+}
+
+TEST(CoveragePlanner, OverlapIsAccounted)
+{
+  const auto map = makeRoom();
+  CoveragePlanner planner;
+  planner.plan(map);
+  planner.markCovered(5.0, 4.0);
+  const size_t fresh_second = planner.markCovered(5.0, 4.0);
+  EXPECT_EQ(fresh_second, 0u);
+  EXPECT_GT(planner.stats().overlap_events, 0u);
+}
+
+// --------------------------------------------------------------- controller --
+
+TEST(Controller, DrivesTowardsPathAndStopsAtGoal)
+{
+  ControllerConfig cfg;
+  PurePursuitController ctrl(cfg);
+  std::vector<Waypoint> path;
+  for (int i = 0; i <= 20; ++i) {
+    Waypoint wp;
+    wp.x = 0.25 * i;
+    wp.y = 0.0;
+    path.push_back(wp);
+  }
+  ObstacleField obstacles;   // empty: nothing in the way
+  Pose2D pose(0.0, 0.0, 0.0);
+  size_t idx = 0;
+  ControlDebug dbg;
+
+  double travelled = 0.0;
+  for (int step = 0; step < 600; ++step) {
+    const auto cmd = ctrl.computeCommand(pose, path, idx, obstacles, 1.0, dbg);
+    if (dbg.goal_reached) {break;}
+    const double dt = 0.05;
+    pose.x += cmd.v * std::cos(pose.theta) * dt;
+    pose.y += cmd.v * std::sin(pose.theta) * dt;
+    pose.theta = normalizeAngle(pose.theta + cmd.omega * dt);
+    travelled += std::fabs(cmd.v) * dt;
+  }
+  EXPECT_TRUE(dbg.goal_reached);
+  EXPECT_GT(pose.x, 4.5);
+  EXPECT_LT(std::fabs(pose.y), 0.5);
+  EXPECT_GT(travelled, 4.0);
+}
+
+TEST(Controller, HealthScaleZeroCommandsStop)
+{
+  PurePursuitController ctrl;
+  std::vector<Waypoint> path;
+  for (int i = 0; i <= 10; ++i) {
+    Waypoint wp;
+    wp.x = 0.5 * i;
+    path.push_back(wp);
+  }
+  ObstacleField obstacles;
+  Pose2D pose(0, 0, 0);
+  size_t idx = 0;
+  ControlDebug dbg;
+  const auto cmd = ctrl.computeCommand(pose, path, idx, obstacles, 0.0, dbg);
+  EXPECT_NEAR(cmd.v, 0.0, 1e-9);
+  EXPECT_NEAR(cmd.omega, 0.0, 1e-9);
+}
+
+TEST(Controller, DegradedHealthReducesSpeed)
+{
+  PurePursuitController ctrl;
+  std::vector<Waypoint> path;
+  for (int i = 0; i <= 10; ++i) {
+    Waypoint wp;
+    wp.x = 0.5 * i;
+    path.push_back(wp);
+  }
+  ObstacleField obstacles;
+  Pose2D pose(0, 0, 0);
+  size_t i1 = 0, i2 = 0;
+  ControlDebug d1, d2;
+  const auto fast = ctrl.computeCommand(pose, path, i1, obstacles, 1.0, d1);
+  const auto slow = ctrl.computeCommand(pose, path, i2, obstacles, 0.4, d2);
+  EXPECT_GT(fast.v, slow.v);
+}
+
+TEST(Controller, RefusesToDriveIntoAnObstacle)
+{
+  PurePursuitController ctrl;
+  std::vector<Waypoint> path;
+  for (int i = 0; i <= 10; ++i) {
+    Waypoint wp;
+    wp.x = 0.5 * i;
+    path.push_back(wp);
+  }
+  // A wall of points 0.8 m ahead of the robot.
+  std::vector<Eigen::Vector2d> pts;
+  for (double y = -1.5; y <= 1.5; y += 0.05) {pts.emplace_back(0.8, y);}
+  ObstacleField obstacles;
+  obstacles.setPoints(pts);
+
+  Pose2D pose(0, 0, 0);
+  size_t idx = 0;
+  ControlDebug dbg;
+
+  // Simulate: the robot must never get within its radius of the wall.
+  double closest = 99.0;
+  for (int step = 0; step < 200; ++step) {
+    const auto cmd = ctrl.computeCommand(pose, path, idx, obstacles, 1.0, dbg);
+    const double dt = 0.05;
+    pose.x += cmd.v * std::cos(pose.theta) * dt;
+    pose.y += cmd.v * std::sin(pose.theta) * dt;
+    pose.theta = normalizeAngle(pose.theta + cmd.omega * dt);
+    closest = std::min(closest, obstacles.distanceTo(pose.x, pose.y));
+  }
+  EXPECT_GT(closest, ctrl.config().robot_radius * 0.9);
+}
+
+// ----------------------------------------------------------- lifelong map --
+
+TEST(DynamicObjectDetector, SeparatesMappedWallFromUnmappedBlob)
+{
+  auto map = makeRoom();
+  LikelihoodField field(map, 0.2);
+
+  // Add a person (not in the map) 1.5 m in front of the robot.
+  auto world = map;
+  for (double wx = 6.4; wx < 6.7; wx += 0.05) {
+    for (double wy = 3.9; wy < 4.2; wy += 0.05) {
+      int mx, my;
+      if (world.worldToMap(wx, wy, mx, my)) {world.set(mx, my, CELL_OCCUPIED);}
+    }
+  }
+  const Pose2D pose(5.0, 4.0, 0.0);
+  const auto scan = simulateScan(world, pose, 360);
+
+  DynamicObjectDetector det;
+  const auto objs = det.detect(scan, pose, field, 0.1);
+  ASSERT_FALSE(objs.empty());
+
+  bool found_unmapped = false;
+  bool found_mapped = false;
+  for (const auto & o : objs) {
+    if (!o.matches_static_map && (o.centroid - Eigen::Vector2d(6.55, 4.05)).norm() < 0.6) {
+      found_unmapped = true;
+      EXPECT_EQ(o.cls, ObjectClass::PERSON);
+    }
+    if (o.matches_static_map) {found_mapped = true;}
+  }
+  EXPECT_TRUE(found_unmapped) << "the unmapped blob must be detected as dynamic";
+  EXPECT_TRUE(found_mapped) << "the walls must still be recognised as mapped";
+}
+
+TEST(LifelongMap, PersonIsNeverWeldedIntoTheMap)
+{
+  auto prior = makeRoom();
+  LifelongMap lm;
+  lm.initialize(prior);
+
+  auto world = prior;
+  const double px = 6.5, py = 4.0;
+  for (double wx = px - 0.15; wx < px + 0.15; wx += 0.05) {
+    for (double wy = py - 0.15; wy < py + 0.15; wy += 0.05) {
+      int mx, my;
+      if (world.worldToMap(wx, wy, mx, my)) {world.set(mx, my, CELL_OCCUPIED);}
+    }
+  }
+
+  const Pose2D pose(5.0, 4.0, 0.0);
+  DynamicObjectDetector det;
+  for (int i = 0; i < 30; ++i) {
+    const auto scan = simulateScan(world, pose, 360);
+    auto objs = det.detect(scan, pose, lm.field(), 0.1);
+    // Force the person label (the blob is stationary in this test).
+    for (auto & o : objs) {
+      if (!o.matches_static_map) {o.cls = ObjectClass::PERSON;}
+    }
+    lm.integrate(scan, pose, objs);
+  }
+  EXPECT_FALSE(lm.staticMap().isOccupied(px, py))
+    << "a person standing still for 30 scans must not become a static obstacle";
+}
+
+TEST(LifelongMap, PersistentNewObjectIsPromotedToStatic)
+{
+  auto prior = makeRoom();
+  LifelongMap lm;
+  lm.initialize(prior);
+
+  // A pallet appears at (6.5, 4.0) and stays there.
+  auto world = prior;
+  const double px = 6.5, py = 4.0;
+  for (double wx = px - 0.3; wx < px + 0.3; wx += 0.05) {
+    for (double wy = py - 0.3; wy < py + 0.3; wy += 0.05) {
+      int mx, my;
+      if (world.worldToMap(wx, wy, mx, my)) {world.set(mx, my, CELL_OCCUPIED);}
+    }
+  }
+  const Pose2D pose(5.0, 4.0, 0.0);
+  for (int i = 0; i < 40; ++i) {
+    const auto scan = simulateScan(world, pose, 360);
+    // No rejection: the detector classified it as furniture/cart.
+    lm.integrate(scan, pose, {});
+  }
+  // Only the *visible surface* of the pallet can be promoted -- the cells
+  // behind it are occluded and must legitimately stay unknown/free.
+  bool surface_occupied = false;
+  for (double wx = px - 0.35; wx <= px + 0.05; wx += 0.05) {
+    for (double wy = py - 0.35; wy <= py + 0.35; wy += 0.05) {
+      if (lm.staticMap().isOccupied(wx, wy)) {surface_occupied = true;}
+    }
+  }
+  EXPECT_TRUE(surface_occupied)
+    << "an object seen 40 times in a row must be promoted into the static layer";
+  EXPECT_GT(lm.promotions(), 0u);
+}
+
+TEST(LifelongMap, MapConsistencyDropsWhenMapIsWrong)
+{
+  const auto map = makeRoom();
+  LifelongMap lm;
+  lm.initialize(map);
+  const Pose2D pose(5.0, 4.0, 0.0);
+
+  const auto good_scan = simulateScan(map, pose, 360);
+  const double good = lm.mapConsistency(good_scan, pose);
+
+  // Same scan interpreted from a badly wrong pose.
+  const double bad = lm.mapConsistency(good_scan, Pose2D(2.0, 6.5, 1.5));
+  EXPECT_GT(good, 0.8);
+  EXPECT_LT(bad, good);
+}
+
+// ------------------------------------------------------------ row navigation --
+
+TEST(CropRowDetector, FindsCentreOfTwoRows)
+{
+  // Build a synthetic scan of two crop rows at y = +0.6 and y = -0.6.
+  LaserScan2D scan;
+  const int beams = 360;
+  scan.angle_min = -M_PI;
+  scan.angle_increment = 2.0 * M_PI / beams;
+  scan.range_min = 0.05;
+  scan.range_max = 10.0;
+  scan.ranges.assign(static_cast<size_t>(beams), scan.range_max);
+
+  auto addPoint = [&](double bx, double by) {
+      const double r = std::hypot(bx, by);
+      const double a = std::atan2(by, bx);
+      int i = static_cast<int>(std::round((a - scan.angle_min) / scan.angle_increment));
+      if (i >= 0 && i < beams) {scan.ranges[static_cast<size_t>(i)] =
+        std::min(scan.ranges[static_cast<size_t>(i)], r);}
+    };
+  for (double x = 0.3; x < 4.0; x += 0.05) {
+    addPoint(x, 0.6);
+    addPoint(x, -0.6);
+  }
+
+  CropRowDetector det;
+  const auto est = det.detect(scan);
+  ASSERT_TRUE(est.valid);
+  EXPECT_NEAR(est.cross_track_error, 0.0, 0.15);
+  EXPECT_GT(est.confidence, 0.9);
+}
+
+TEST(CropRowDetector, DetectsLateralOffset)
+{
+  LaserScan2D scan;
+  const int beams = 360;
+  scan.angle_min = -M_PI;
+  scan.angle_increment = 2.0 * M_PI / beams;
+  scan.range_min = 0.05;
+  scan.range_max = 10.0;
+  scan.ranges.assign(static_cast<size_t>(beams), scan.range_max);
+  auto addPoint = [&](double bx, double by) {
+      const double r = std::hypot(bx, by);
+      const double a = std::atan2(by, bx);
+      int i = static_cast<int>(std::round((a - scan.angle_min) / scan.angle_increment));
+      if (i >= 0 && i < beams) {scan.ranges[static_cast<size_t>(i)] =
+        std::min(scan.ranges[static_cast<size_t>(i)], r);}
+    };
+  // Robot sits 0.3 m to the right of centre: left row at 0.9, right at -0.3.
+  for (double x = 0.3; x < 4.0; x += 0.05) {
+    addPoint(x, 0.9);
+    addPoint(x, -0.3);
+  }
+  CropRowDetector det;
+  const auto est = det.detect(scan);
+  ASSERT_TRUE(est.valid);
+  EXPECT_GT(est.cross_track_error, 0.15) << "centreline should be to the robot's left";
+}
+
+TEST(HeadlandTurn, ProducesConnectedPathToNextRow)
+{
+  HeadlandConfig cfg;
+  cfg.row_spacing = 1.2;
+  cfg.min_turn_radius = 0.9;
+  const Pose2D exit(40.0, 0.0, 0.0);
+  const auto path = generateHeadlandTurn(exit, 1.2, cfg, 1);
+  ASSERT_GT(path.size(), 5u);
+  for (const auto & wp : path) {EXPECT_EQ(wp.lane, 1);}
+  // No jumps between consecutive waypoints.
+  for (size_t i = 1; i < path.size(); ++i) {
+    const double d = std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    EXPECT_LT(d, 1.0) << "headland path has a discontinuity at index " << i;
+  }
+}
+
+TEST(HeadlandTurn, TightRowSpacingUsesBulbTurn)
+{
+  HeadlandConfig cfg;
+  cfg.row_spacing = 0.7;
+  cfg.min_turn_radius = 1.2;   // 2R > spacing -> must use the bulb manoeuvre
+  const Pose2D exit(10.0, 0.0, 0.0);
+  const auto tight = generateHeadlandTurn(exit, 0.7, cfg, 3);
+  const auto wide = generateHeadlandTurn(exit, 3.0, cfg, 3);
+  EXPECT_GT(tight.size(), wide.size())
+    << "a bulb turn needs more waypoints than a plain half circle";
+}
+
+TEST(FieldMission, BuildsAlternatingRows)
+{
+  FieldMission::Config cfg;
+  cfg.row_count = 6;
+  cfg.row_length = 10.0;
+  cfg.row_spacing = 1.0;
+  cfg.waypoint_spacing = 1.0;
+  FieldMission m(cfg);
+  m.build();
+  ASSERT_FALSE(m.waypoints().empty());
+  EXPECT_EQ(m.rowCount(), 6);
+
+  // Row 0 runs +x, row 1 runs -x.
+  std::vector<Waypoint> row0, row1;
+  for (const auto & wp : m.waypoints()) {
+    if (wp.lane == 0) {row0.push_back(wp);}
+    if (wp.lane == 1) {row1.push_back(wp);}
+  }
+  ASSERT_GT(row0.size(), 2u);
+  ASSERT_GT(row1.size(), 2u);
+  EXPECT_GT(row0.back().x, row0.front().x);
+  EXPECT_LT(row1.back().x, row1.front().x);
+}

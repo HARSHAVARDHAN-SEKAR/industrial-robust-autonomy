@@ -1,0 +1,115 @@
+# Profile A -- indoor cleaning robot (warehouse / supermarket floor).
+
+world_sim:
+  ros__parameters:
+    profile: "cleaning"
+    resolution: 0.05
+    world_width: 24.0
+    world_height: 16.0
+    rate_hz: 20.0
+    scan_beams: 360
+    scan_range_max: 12.0
+    scan_noise: 0.015
+    odom_noise_linear: 0.03
+    odom_noise_angular: 0.03
+    imu_noise: 0.004
+    num_people: 5
+    start_x: 2.0
+    start_y: 2.0
+    start_theta: 0.0
+    dock_x: 1.2
+    dock_y: 1.2
+    # 60% of the movable furniture is missing from the a-priori map, so the
+    # lifelong mapping layer has something real to discover.
+    prior_map_drift: 0.6
+
+localization:
+  ros__parameters:
+    profile: "cleaning"
+    update_rate: 10.0
+    use_scan_matching: true
+    use_gnss: false
+    scan_match_accept: 0.25
+    scan_sigma_xy: 0.05
+    scan_sigma_theta: 0.03
+    search_window_xy: 0.30
+    search_window_theta: 0.18
+    initial_x: 2.0
+    initial_y: 2.0
+    initial_theta: 0.0
+    lost_match_score: 0.12
+    lost_cycles_before_reloc: 25
+
+localization_health:
+  ros__parameters:
+    weight_lidar: 0.32
+    weight_imu: 0.10
+    weight_gnss: 0.0
+    weight_slip: 0.10
+    weight_covariance: 0.28
+    weight_map: 0.20
+    lidar_good_score: 0.55
+    cov_trace_limit: 1.2
+    stale_correction_limit: 6.0
+    threshold_excellent: 0.85
+    threshold_healthy: 0.65
+    threshold_degraded: 0.45
+    threshold_critical: 0.25
+    filter_tau: 0.6
+    hysteresis: 0.05
+
+lifelong_map:
+  ros__parameters:
+    enable_lifelong_update: true
+    enable_dynamic_filter: true
+    update_rate: 5.0
+    map_publish_period: 2.0
+    hit_gain: 0.12
+    miss_gain: 0.06
+    promote_threshold: 0.85
+    demote_threshold: 0.15
+    cluster_tolerance: 0.35
+    person_max_radius: 0.45
+    cart_max_radius: 0.95
+
+local_planner:
+  ros__parameters:
+    max_linear: 0.55
+    max_angular: 1.1
+    lookahead: 0.55
+    goal_tolerance: 0.22
+    robot_radius: 0.32
+    safety_margin: 0.15
+    sim_horizon: 1.2
+    obstacle_weight: 2.5
+    control_rate: 15.0
+    blocked_seconds: 6.0
+
+mission_manager:
+  ros__parameters:
+    profile: "cleaning"
+    mission_name: "Warehouse Floor Cleaning"
+    auto_start: true
+    use_docking: true
+    tool_width: 0.55
+    robot_radius: 0.32
+    lane_overlap: 0.12
+    waypoint_spacing: 0.35
+    min_lane_length: 0.8
+    dock_x: 1.2
+    dock_y: 1.2
+    battery_full: 100.0
+    battery_drain_per_metre: 0.22
+    battery_drain_per_second: 0.02
+    battery_dock_threshold: 20.0
+    charge_rate_per_second: 15.0
+    blocked_wait_seconds: 5.0
+    relocalize_timeout: 20.0
+
+safety_monitor:
+  ros__parameters:
+    stop_distance: 0.40
+    slow_distance: 1.00
+    front_half_angle: 0.9
+    cmd_timeout: 0.6
+    max_linear: 0.6

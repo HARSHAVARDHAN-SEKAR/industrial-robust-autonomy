@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ira_localization</name>
+  <version>1.0.0</version>
+  <description>EKF multi-sensor localization with likelihood-field scan matching, GNSS fusion, wheel-slip adaptation, global relocalization, and the reliability-aware localization health supervisor.</description>
+  <maintainer email="harshavardhan.sekar@example.com">Harshavardhan Sekar</maintainer>
+  <license>Apache-2.0</license>
+  <url type="repository">https://github.com/HARSHAVARDHAN-SEKAR/industrial-robust-autonomy</url>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>ira_core</depend>
+  <depend>ira_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,30 @@
+# Copyright 2026 Harshavardhan Sekar. Apache-2.0
+#
+#   docker compose -f docker/docker-compose.yml build
+#   docker compose -f docker/docker-compose.yml run --rm autonomy
+#
+# The repository is mounted at /ws, so anything you build or record inside the
+# container lands in your working copy.
+
+services:
+  autonomy:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: industrial-robust-autonomy:latest
+    container_name: ira_dev
+    stdin_open: true
+    tty: true
+    network_mode: host
+    ipc: host
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RCUTILS_COLORIZED_OUTPUT=1
+      # Uncomment together with the X11 volume below to get RViz on Linux.
+      # - DISPLAY=${DISPLAY}
+      # - QT_X11_NO_MITSHM=1
+    volumes:
+      - ..:/ws
+      # - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    working_dir: /ws
+    command: bash

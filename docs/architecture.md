@@ -1,0 +1,184 @@
+# Architecture
+
+## Design decisions worth explaining
+
+**All algorithms live in `ira_core`, a header-only C++17 library with no ROS
+dependency.** The ROS nodes are thin wrappers that translate messages into plain
+structs and back. This is what makes the 34 unit tests possible: the coverage
+planner, the EKF, the scan matcher and the health supervisor are all testable
+with `g++` and GTest, no ROS runtime, no simulator, no timing. If a bug can be
+caught by a unit test, it is caught before the stack ever starts.
+
+**Only `safety_monitor` publishes `/cmd_vel`.** The local planner publishes
+`/cmd_vel_nav`. The safety monitor gates it on obstacle distance, command
+staleness, e-stop, and the localization `safe_stop` flag — evaluated
+independently of the planner's own opinion. A planner bug cannot drive into a
+wall, and a localization failure stops the robot whether or not the mission layer
+noticed.
+
+**The coverage planner is a library class inside `mission_manager`, not a
+separate node.** Coverage state, the blocked-lane list, the resume index and the
+battery cycle are all one consistent piece of state. Splitting them across a
+service boundary would have created a set of ordering bugs for no benefit — the
+planner is only invoked on replan, not per cycle.
+
+**No Nav2, no GTSAM, no PCL.** Not because they are bad, but because every hard
+dependency is a way for `colcon build` to fail on someone else's machine. The
+stack depends on `rclcpp`, the standard message packages, `tf2`, and Eigen. The
+algorithms that matter to this project are the ones written here.
+
+**The lane index is carried in `pose.position.z` of the published `Path`.**
+`nav_msgs/Path` has nowhere else to put it, and the local planner and the
+recovery logic must agree on which lane is blocked. A custom path message was the
+alternative; this keeps `/plan` inspectable with standard tools.
+
+---
+
+## Data flow
+
+### Startup
+
+1. `world_sim` builds the ground-truth world and publishes `/map_prior` latched.
+   With `prior_map_drift: 0.6`, 60% of the movable furniture is *missing* from
+   that prior — the robot starts with a partly wrong map on purpose.
+2. `lifelong_map` receives the prior, initialises its static layer and
+   persistence grid, and immediately republishes it as `/map` (latched).
+3. `localization` receives `/map`, builds the likelihood field, and starts its
+   EKF from the configured initial pose.
+4. `mission_manager` receives `/map` and the first pose, plans the boustrophedon
+   coverage path, and publishes `/plan`.
+
+The latched (`transient_local`) QoS on the map topics is what makes this ordering
+robust — a node that starts late still receives the map.
+
+### Per cycle
+
+```
+world_sim (20 Hz)
+  → /scan /imu /odom /gnss/odom, TF odom→base_link
+
+localization (10 Hz)
+  predict from odometry increment, process noise inflated by slip detector
+  correct with likelihood-field scan match (accepted above scan_match_accept)
+  correct with GNSS (outdoor; re-integrated gradually after an outage)
+  correct heading from IMU
+  → /localization/pose, /localization/signals, TF map→odom
+  → auto global relocalization after lost_cycles_before_reloc bad cycles
+
+localization_health (event driven on /localization/signals)
+  → /localization/health  (score, state, speed_scale, actions)
+
+lifelong_map (5 Hz)
+  cluster /scan, classify, reject PERSON returns
+  integrate hits/misses into per-cell persistence, promote/demote
+  → /map, /map/dynamic, /map_consistency, /dynamic_objects, /scan/static_only
+
+local_planner (15 Hz)
+  pure pursuit lookahead on /plan
+  sample (v, ω), forward simulate, reject anything that collides
+  scale v by health speed_scale
+  → /cmd_vel_nav, /local_planner/{goal_reached,blocked,cross_track}
+
+safety_monitor (20 Hz)
+  → /cmd_vel  (or zero, plus /safety/reason)
+
+mission_manager (5 Hz)
+  mark covered cells under the tool footprint
+  run the state machine
+  → /plan, /mission/status, /coverage/status, /coverage/grid
+```
+
+Note the feedback loop: `lifelong_map` consumes `/localization/pose` and produces
+`/map` and `/map_consistency`, which `localization` consumes. This is intentional
+— map quality and pose quality are coupled in reality — but it means map updates
+are deliberately slow (`map_publish_period: 2.0 s`, persistence gains ~0.12 per
+observation) so the loop cannot run away.
+
+---
+
+## Mission state machine
+
+```
+INIT ──map+pose──► PLANNING ──► COVERING ◄──────────────────┐
+                                  │                          │
+        health CRITICAL ──────────┼──► PAUSED_HEALTH ──► RELOCALIZING
+                                  │         │                │
+        health LOST ──────────────┼─────────┴──► SAFE_STOP ──┘ (recoverable)
+                                  │
+        battery low ──────────────┼──► TO_DOCK ─► DOCKING ─► CHARGING ─► RESUMING
+                                  │                                          │
+        blocked > N s ────────────┼──► BLOCKED ──(skip lane)──────────────────┤
+                                  │                                          │
+        pass finished ────────────┴──► RETRY_BLOCKED ──► COVERING ──► COMPLETE
+```
+
+The properties that matter:
+
+- **Coverage bookkeeping is never reset.** Docking, relocalizing and lane skips
+  all preserve the covered-cell mask, so the robot does not re-clean what it
+  already cleaned. `RESUMING` returns to the saved waypoint index.
+- **`SAFE_STOP` is recoverable.** If health returns above 0.5 on its own the
+  mission resumes rather than requiring a restart. A stuck robot that recovers by
+  itself is not an intervention.
+- **`BLOCKED` waits before acting.** Most blockages clear themselves. Only after
+  `blocked_wait_seconds` is the lane marked, skipped, and pushed onto the retry
+  list.
+- **With `use_recovery:=false`** (the baseline), `BLOCKED` goes straight to
+  `SAFE_STOP` and increments `interventions`. That is the number the benchmark
+  compares.
+
+---
+
+## Coordinate frames
+
+```
+map ──(localization)──► odom ──(simulator/drivers)──► base_link
+                                                        ├─ base_scan
+                                                        ├─ imu_link
+                                                        ├─ gnss_link  (ag only)
+                                                        ├─ camera_link
+                                                        └─ left/right_wheel_link
+base_footprint ──► base_link          (robot_state_publisher, from the URDF)
+```
+
+Standard REP-105. The simulator owns `odom → base_link`; localization owns
+`map → odom`; `robot_state_publisher` owns everything inside the robot from the
+xacro.
+
+---
+
+## Where the ablation switch lands
+
+`mode:=baseline` sets five parameters across four nodes:
+
+| Parameter | Node | Baseline effect |
+|---|---|---|
+| `use_health` | `local_planner` | speed is never scaled by localization quality |
+| `use_health_supervisor` | `mission_manager` | no `PAUSED_HEALTH` / `RELOCALIZING` transitions |
+| `use_recovery` | `mission_manager` | blocked lanes end the mission instead of being skipped and retried |
+| `use_slip_adaptation` | `localization` | process noise is not inflated on wheel slip |
+| `auto_relocalize` | `localization` | no automatic global relocalization |
+| `enforce_health` | `safety_monitor` | the safety gate ignores the LOST state |
+
+The health supervisor still *runs* in baseline mode — it is just not acted on —
+so both arms produce comparable `/localization/health` telemetry and the
+`seconds_degraded` metric is measurable on both.
+
+---
+
+## Known limitations
+
+- The scan matcher is a brute-force correlative search, coarse-to-fine. It is
+  robust and easy to reason about, but a proper multi-resolution branch-and-bound
+  or a Ceres-based ICP would be faster on a real 1000-beam sensor.
+- There is no pose-graph back end. Loop closure quality is approximated from the
+  scan-match score. For long-duration lifelong mapping across many sessions, a
+  real pose graph (GTSAM) would be the next thing to add.
+- The coverage planner decomposes into horizontal lanes only. A true Boustrophedon
+  Cellular Decomposition with critical-point detection would handle non-convex
+  rooms with fewer wasted transits.
+- The dynamic object classifier is geometric (size, motion, map agreement). It
+  cannot tell a stationary person from a bollard, so it errs toward "person" —
+  which is the safe error for map integrity, but costs some map completeness.
+- `ira_sim` is 2D. Wheel slip is modelled as a velocity scale factor, not
+  terrain contact physics.

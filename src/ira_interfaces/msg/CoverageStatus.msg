@@ -1,0 +1,10 @@
+std_msgs/Header header
+
+uint32 total_cells
+uint32 covered_cells
+uint32 overlap_events
+float32 coverage_percent
+float32 missed_percent
+float32 overlap_percent
+uint32 waypoints_total
+uint32 waypoint_index

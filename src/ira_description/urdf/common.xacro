@@ -1,0 +1,179 @@
+<?xml version="1.0"?>
+<!-- Shared macros for both robot profiles. Copyright 2026 Harshavardhan Sekar. Apache-2.0 -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <material name="ira_body">
+    <color rgba="0.16 0.18 0.22 1.0"/>
+  </material>
+  <material name="ira_accent">
+    <color rgba="0.95 0.55 0.10 1.0"/>
+  </material>
+  <material name="ira_dark">
+    <color rgba="0.08 0.08 0.09 1.0"/>
+  </material>
+  <material name="ira_sensor">
+    <color rgba="0.20 0.55 0.85 1.0"/>
+  </material>
+
+  <!-- Solid cuboid inertia. -->
+  <xacro:macro name="box_inertia" params="mass x y z">
+    <inertial>
+      <mass value="${mass}"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <inertia
+        ixx="${mass * (y*y + z*z) / 12.0}" ixy="0.0" ixz="0.0"
+        iyy="${mass * (x*x + z*z) / 12.0}" iyz="0.0"
+        izz="${mass * (x*x + y*y) / 12.0}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Solid cylinder inertia, spun about its local z axis. -->
+  <xacro:macro name="cylinder_inertia" params="mass radius length">
+    <inertial>
+      <mass value="${mass}"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <inertia
+        ixx="${mass * (3.0*radius*radius + length*length) / 12.0}" ixy="0.0" ixz="0.0"
+        iyy="${mass * (3.0*radius*radius + length*length) / 12.0}" iyz="0.0"
+        izz="${mass * radius * radius / 2.0}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Driven wheel. The joint names left_wheel_joint / right_wheel_joint are
+       the ones the simulator publishes on /joint_states. -->
+  <xacro:macro name="drive_wheel" params="prefix parent radius width y_offset z_offset">
+    <link name="${prefix}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+        <geometry>
+          <cylinder radius="${radius}" length="${width}"/>
+        </geometry>
+        <material name="ira_dark"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+        <geometry>
+          <cylinder radius="${radius}" length="${width}"/>
+        </geometry>
+      </collision>
+      <xacro:cylinder_inertia mass="2.5" radius="${radius}" length="${width}"/>
+    </link>
+
+    <joint name="${prefix}_wheel_joint" type="continuous">
+      <parent link="${parent}"/>
+      <child link="${prefix}_wheel_link"/>
+      <origin xyz="0 ${y_offset} ${z_offset}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.05" friction="0.02"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- Passive castor, modelled as a sphere. -->
+  <xacro:macro name="castor" params="prefix parent radius x_offset z_offset">
+    <link name="${prefix}_castor_link">
+      <visual>
+        <geometry>
+          <sphere radius="${radius}"/>
+        </geometry>
+        <material name="ira_dark"/>
+      </visual>
+      <collision>
+        <geometry>
+          <sphere radius="${radius}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <mass value="0.3"/>
+        <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.0002"/>
+      </inertial>
+    </link>
+    <joint name="${prefix}_castor_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${prefix}_castor_link"/>
+      <origin xyz="${x_offset} 0 ${z_offset}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- 2D safety LiDAR. Frame id must match the scan header: base_scan. -->
+  <xacro:macro name="lidar_2d" params="parent x y z">
+    <link name="base_scan">
+      <visual>
+        <geometry>
+          <cylinder radius="0.038" length="0.055"/>
+        </geometry>
+        <material name="ira_sensor"/>
+      </visual>
+      <collision>
+        <geometry>
+          <cylinder radius="0.038" length="0.055"/>
+        </geometry>
+      </collision>
+      <xacro:cylinder_inertia mass="0.18" radius="0.038" length="0.055"/>
+    </link>
+    <joint name="base_scan_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="base_scan"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="imu_sensor" params="parent x y z">
+    <link name="imu_link">
+      <visual>
+        <geometry>
+          <box size="0.03 0.03 0.012"/>
+        </geometry>
+        <material name="ira_accent"/>
+      </visual>
+      <xacro:box_inertia mass="0.05" x="0.03" y="0.03" z="0.012"/>
+    </link>
+    <joint name="imu_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="imu_link"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="gnss_antenna" params="parent x y z">
+    <link name="gnss_link">
+      <visual>
+        <geometry>
+          <cylinder radius="0.045" length="0.03"/>
+        </geometry>
+        <material name="ira_accent"/>
+      </visual>
+      <xacro:cylinder_inertia mass="0.12" radius="0.045" length="0.03"/>
+    </link>
+    <joint name="gnss_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="gnss_link"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="depth_camera" params="parent x y z pitch">
+    <link name="camera_link">
+      <visual>
+        <geometry>
+          <box size="0.025 0.09 0.025"/>
+        </geometry>
+        <material name="ira_sensor"/>
+      </visual>
+      <xacro:box_inertia mass="0.07" x="0.025" y="0.09" z="0.025"/>
+    </link>
+    <joint name="camera_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="camera_link"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 ${pitch} 0"/>
+    </joint>
+
+    <!-- Optical frame: z forward, x right, y down (REP 103). -->
+    <link name="camera_optical_link"/>
+    <joint name="camera_optical_joint" type="fixed">
+      <parent link="camera_link"/>
+      <child link="camera_optical_link"/>
+      <origin xyz="0 0 0" rpy="-1.5707963 0 -1.5707963"/>
+    </joint>
+  </xacro:macro>
+
+</robot>

@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<!--
+  Profile A: indoor floor-scrubbing / cleaning robot.
+  Differential drive, 2D safety LiDAR, IMU, forward depth camera, and a
+  cleaning-head link whose width is the coverage planner's tool_width.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ira_cleaning_robot">
+
+  <xacro:include filename="$(find ira_description)/urdf/common.xacro"/>
+
+  <xacro:property name="body_length" value="0.72"/>
+  <xacro:property name="body_width"  value="0.56"/>
+  <xacro:property name="body_height" value="0.42"/>
+  <xacro:property name="wheel_radius" value="0.10"/>
+  <xacro:property name="wheel_width"  value="0.05"/>
+  <xacro:property name="wheel_separation" value="0.50"/>
+  <xacro:property name="tool_width" value="0.55"/>
+
+  <!-- base_footprint sits on the ground; base_link at the wheel axle height. -->
+  <link name="base_footprint"/>
+
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${body_height/2 - 0.02}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${body_length} ${body_width} ${body_height}"/>
+      </geometry>
+      <material name="ira_body"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${body_height/2 - 0.02}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${body_length} ${body_width} ${body_height}"/>
+      </geometry>
+    </collision>
+    <xacro:box_inertia mass="45.0" x="${body_length}" y="${body_width}" z="${body_height}"/>
+  </link>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Drive wheels. -->
+  <xacro:drive_wheel prefix="left"  parent="base_link"
+                     radius="${wheel_radius}" width="${wheel_width}"
+                     y_offset="${wheel_separation/2}" z_offset="0"/>
+  <xacro:drive_wheel prefix="right" parent="base_link"
+                     radius="${wheel_radius}" width="${wheel_width}"
+                     y_offset="${-wheel_separation/2}" z_offset="0"/>
+
+  <xacro:castor prefix="front" parent="base_link"
+                radius="0.045" x_offset="${body_length/2 - 0.10}"
+                z_offset="${-wheel_radius + 0.045}"/>
+
+  <!-- Sensors. -->
+  <xacro:lidar_2d parent="base_link"
+                  x="${body_length/2 - 0.06}" y="0" z="${body_height - 0.05}"/>
+  <xacro:imu_sensor parent="base_link" x="0.0" y="0.0" z="0.09"/>
+  <xacro:depth_camera parent="base_link"
+                      x="${body_length/2 - 0.02}" y="0" z="${body_height - 0.16}"
+                      pitch="0.35"/>
+
+  <!-- Cleaning head. Its y extent IS the coverage tool width, which is why the
+       planner and the URDF are kept numerically in sync here. -->
+  <link name="cleaning_head_link">
+    <visual>
+      <geometry>
+        <box size="0.14 ${tool_width} 0.09"/>
+      </geometry>
+      <material name="ira_accent"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.14 ${tool_width} 0.09"/>
+      </geometry>
+    </collision>
+    <xacro:box_inertia mass="6.0" x="0.14" y="${tool_width}" z="0.09"/>
+  </link>
+  <joint name="cleaning_head_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="cleaning_head_link"/>
+    <origin xyz="${-body_length/2 + 0.10} 0 ${-wheel_radius + 0.06}" rpy="0 0 0"/>
+  </joint>
+
+</robot>

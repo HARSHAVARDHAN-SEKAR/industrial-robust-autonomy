@@ -1,0 +1,7 @@
+# Force a global relocalization (kidnapped robot recovery).
+bool global_search      # true = full map search, false = local refinement
+---
+bool success
+float64 score
+geometry_msgs/Pose2D pose
+string message

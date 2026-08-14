@@ -1,0 +1,22 @@
+# Deliberately break the system in simulation. This is how the failure
+# benchmark in the README is produced.
+
+string LIDAR_DROPOUT=lidar_dropout
+string GNSS_DROPOUT=gnss_dropout
+string IMU_DRIFT=imu_drift
+string WHEEL_SLIP=wheel_slip
+string TELEPORT=teleport
+string CROWD=crowd
+string MOVE_FURNITURE=move_furniture
+string BLOCK_LANE=block_lane
+string SENSOR_NOISE=sensor_noise
+
+string fault          # one of the constants above
+bool enable
+float64 value         # fault specific magnitude (see docs/faults.md)
+float64 x             # used by teleport
+float64 y             # used by teleport
+float64 theta         # used by teleport
+---
+bool success
+string message

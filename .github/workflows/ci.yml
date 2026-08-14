@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: colcon build + test (ROS 2 Humble)
+    runs-on: ubuntu-22.04
+    container:
+      image: ros:humble-ros-base
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake git \
+            python3-colcon-common-extensions \
+            libeigen3-dev \
+            ros-humble-xacro \
+            ros-humble-robot-state-publisher \
+            ros-humble-tf2 ros-humble-tf2-ros ros-humble-tf2-geometry-msgs \
+            ros-humble-ament-cmake-gtest
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build workspace
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --event-handlers console_direct+ \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          colcon test --event-handlers console_direct+ --packages-select ira_core
+          colcon test-result --verbose
+
+      - name: Validate robot descriptions
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          xacro $(ros2 pkg prefix ira_description)/share/ira_description/urdf/cleaning_robot.urdf.xacro > /tmp/cleaning.urdf
+          xacro $(ros2 pkg prefix ira_description)/share/ira_description/urdf/ag_robot.urdf.xacro > /tmp/ag.urdf
+          test -s /tmp/cleaning.urdf && test -s /tmp/ag.urdf
+          echo "both URDFs expand cleanly"
+
+      - name: Smoke test the full stack (headless, 45 s)
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          mkdir -p results
+          timeout -s INT 45s ros2 launch ira_bringup cleaning_demo.launch.py \
+            rviz:=false record_metrics:=true results_dir:=$PWD/results || true
+          echo "--- results produced ---"
+          ls -la results/
+          test -n "$(ls results/*.json 2>/dev/null)" || \
+            { echo "no metrics were produced"; exit 1; }
+
+      - name: Upload run artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: results/
+          if-no-files-found: ignore

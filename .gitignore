@@ -1,0 +1,25 @@
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Benchmark output (keep the directory, ignore generated runs)
+results/*
+!results/.gitkeep
+!results/README.md
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Media placeholders (add your recordings here, they are usually too large for git)
+docs/videos/*.mp4
+docs/videos/*.webm

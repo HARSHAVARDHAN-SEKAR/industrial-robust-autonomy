@@ -1,0 +1,11 @@
+string START=start
+string PAUSE=pause
+string RESUME=resume
+string ABORT=abort
+string DOCK=dock
+string REPLAN=replan
+
+string command
+---
+bool success
+string message

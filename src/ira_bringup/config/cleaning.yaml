@@ -113,3 +113,23 @@ safety_monitor:
     front_half_angle: 0.9
     cmd_timeout: 0.6
     max_linear: 0.6
+
+pose_graph:
+  ros__parameters:
+    # Indoors the walls give strong geometric constraints, so closures can be
+    # accepted on a fairly strict match score and the corrections stay small.
+    use_gnss: false
+    use_loop_closure: true
+    optimize_period: 1.0
+    keyframe_distance: 0.70
+    keyframe_angle: 0.40
+    odom_sigma_xy: 0.05
+    odom_sigma_theta: 0.03
+    loop_sigma_xy: 0.08
+    loop_sigma_theta: 0.05
+    loop_accept_score: 0.50
+    loop_search_radius: 3.5
+    loop_min_node_gap: 12
+    loop_max_candidates: 5
+    loop_max_correction: 1.2
+    quality_decay_seconds: 120.0

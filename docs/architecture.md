@@ -73,6 +73,15 @@ lifelong_map (5 Hz)
   integrate hits/misses into per-cell persistence, promote/demote
   → /map, /map/dynamic, /map_consistency, /dynamic_objects, /scan/static_only
 
+pose_graph (1 Hz, keyframe driven)
+  add a keyframe every keyframe_distance / keyframe_angle
+  between-factor from the previous keyframe; GNSS position prior outdoors
+  scan match against spatially near, temporally distant keyframes
+  -> accepted loop closures, Huber weighted
+  optimise (GTSAM iSAM2, or the built-in Gauss-Newton optimiser)
+  -> /slam/trajectory, /slam/graph, /slam/loop_closures
+  -> /slam/loop_quality, which localization feeds to the health supervisor
+
 local_planner (15 Hz)
   pure pursuit lookahead on /plan
   sample (v, ω), forward simulate, reject anything that collides
@@ -157,6 +166,7 @@ xacro.
 | `use_health_supervisor` | `mission_manager` | no `PAUSED_HEALTH` / `RELOCALIZING` transitions |
 | `use_recovery` | `mission_manager` | blocked lanes end the mission instead of being skipped and retried |
 | `use_slip_adaptation` | `localization` | process noise is not inflated on wheel slip |
+| `use_loop_closure` | `pose_graph` | no loop closures; the graph is odometry only, so drift accumulates unboundedly |
 | `auto_relocalize` | `localization` | no automatic global relocalization |
 | `enforce_health` | `safety_monitor` | the safety gate ignores the LOST state |
 
@@ -171,9 +181,10 @@ so both arms produce comparable `/localization/health` telemetry and the
 - The scan matcher is a brute-force correlative search, coarse-to-fine. It is
   robust and easy to reason about, but a proper multi-resolution branch-and-bound
   or a Ceres-based ICP would be faster on a real 1000-beam sensor.
-- There is no pose-graph back end. Loop closure quality is approximated from the
-  scan-match score. For long-duration lifelong mapping across many sessions, a
-  real pose graph (GTSAM) would be the next thing to add.
+- Loop closures are found by scan matching against the occupancy map, not by a
+  learned place-recognition descriptor, so a genuinely ambiguous environment
+  (identical aisles, identical crop rows) relies on the index gap and the
+  correction limit rather than on appearance.
 - The coverage planner decomposes into horizontal lanes only. A true Boustrophedon
   Cellular Decomposition with critical-point detection would handle non-convex
   rooms with fewer wasted transits.
@@ -181,4 +192,10 @@ so both arms produce comparable `/localization/health` telemetry and the
   cannot tell a stationary person from a bollard, so it errs toward "person" —
   which is the safe error for map integrity, but costs some map completeness.
 - `ira_sim` is 2D. Wheel slip is modelled as a velocity scale factor, not
-  terrain contact physics.
+  terrain contact physics. Gazebo covers contact; see docs/simulators.md.
+- The pose graph does not deform the map. Optimised keyframe poses are
+  published and feed the health supervisor, but the occupancy grid is not
+  re-rendered from the corrected trajectory.
+- Fault injection exists only in `ira_sim`, so the benchmark matrix runs
+  there. Gazebo and CARLA are used for geometry and for weather respectively,
+  not for reproducible fault scenarios.

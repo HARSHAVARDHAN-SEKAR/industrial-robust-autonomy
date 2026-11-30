@@ -19,6 +19,8 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 
+from std_msgs.msg import String, UInt32
+
 from ira_interfaces.msg import LocalizationHealth, MissionStatus
 
 
@@ -71,6 +73,9 @@ class MetricsCollector(Node):
         self.stopped_seconds = 0.0
 
         self.mission = None
+        self.weather = ''
+        self.weather_seconds = {}
+        self.loop_closures = 0
         self.max_coverage = 0.0
         self.collisions = 0.0
 
@@ -84,6 +89,11 @@ class MetricsCollector(Node):
             LocalizationHealth, 'localization/health', self.on_health, best_effort)
         self.create_subscription(
             MissionStatus, 'mission/status', self.on_mission, best_effort)
+        # Present only on the CARLA path; absent elsewhere, which is fine.
+        self.create_subscription(String, 'carla/weather', self.on_weather, 10)
+        # Present only when the pose-graph back end is running.
+        self.create_subscription(
+            UInt32, 'slam/loop_closures', self.on_loops, 10)
 
         self.period = float(self.get_parameter('sample_period').value)
         self.create_timer(self.period, self.sample)
@@ -116,6 +126,12 @@ class MetricsCollector(Node):
         self.mission = msg
         self.max_coverage = max(self.max_coverage, msg.coverage_percent)
 
+    def on_weather(self, msg):
+        self.weather = msg.data
+
+    def on_loops(self, msg):
+        self.loop_closures = int(msg.data)
+
     # --------------------------------------------------------------- sample
     def sample(self):
         if self.truth is None or self.estimate is None:
@@ -127,6 +143,10 @@ class MetricsCollector(Node):
         herr = abs(wrap(self.estimate[2] - self.truth[2]))
         self.errors.append(err)
         self.heading_errors.append(herr)
+
+        if self.weather:
+            self.weather_seconds[self.weather] = (
+                self.weather_seconds.get(self.weather, 0.0) + self.period)
 
         name = f'state_{self.health_state}'
         self.state_seconds[name] = self.state_seconds.get(name, 0.0) + self.period
@@ -147,6 +167,8 @@ class MetricsCollector(Node):
             'coverage_percent': m.coverage_percent if m else 0.0,
             'battery': m.battery if m else 0.0,
             'mission_state': m.state_name if m else '',
+            'loop_closures': self.loop_closures,
+            'weather': self.weather,
         })
 
     # -------------------------------------------------------------- summary
@@ -183,6 +205,9 @@ class MetricsCollector(Node):
             'dock_cycles': int(m.dock_cycles) if m else 0,
             'lanes_blocked': int(m.lanes_blocked) if m else 0,
             'collisions': int(self.collisions),
+            'loop_closures': self.loop_closures,
+            'weather_seconds': {k: round(v, 1)
+                                for k, v in sorted(self.weather_seconds.items())},
             'seconds_degraded': round(self.degraded_seconds, 1),
             'seconds_stopped_by_health': round(self.stopped_seconds, 1),
             'final_mission_state': m.state_name if m else 'UNKNOWN',

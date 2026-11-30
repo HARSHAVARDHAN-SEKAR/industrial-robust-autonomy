@@ -1,12 +1,14 @@
-# Industrial Robust SLAM & Coverage Autonomy Platform
+# Industrial Robust Localization, Mapping & Coverage Autonomy for Service Robots
 
-**A ROS 2 autonomy stack for coverage robots that keeps working when perception degrades.**
+**ROS 2 · C++17 · GTSAM · CARLA & Gazebo**
 
-One reusable core, two deployed profiles: an **indoor cleaning robot** (warehouse floor
-scrubbing) and an **outdoor agricultural robot** (crop-row weeding). The research
-contribution is a **Reliability-Aware Localization Supervisor** that turns SLAM quality
-into a scalar health score and feeds it directly into the speed limit, the mission state
-machine, and the safety gate.
+A ROS 2 autonomy stack for coverage robots that keeps working when perception
+degrades. One reusable core, two deployed profiles: an **indoor cleaning
+robot** (warehouse floor scrubbing) and an **outdoor agricultural robot**
+(crop-row weeding). The research contribution is a **Reliability-Aware
+Localization Supervisor** that turns SLAM quality into a scalar health score
+and feeds it directly into the speed limit, the mission state machine, and the
+safety gate.
 
 [![CI](https://github.com/HARSHAVARDHAN-SEKAR/industrial-robust-autonomy/actions/workflows/ci.yml/badge.svg)](https://github.com/HARSHAVARDHAN-SEKAR/industrial-robust-autonomy/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -18,13 +20,13 @@ machine, and the safety gate.
 
 Most SLAM demos report trajectory error on a clean dataset. Real cleaning and
 agricultural robots fail for operational reasons: the LiDAR is blinded by a
-crowd, someone moves a pallet overnight and the map is wrong, GNSS drops under a
-tree line, the wheels slip in mud, or somebody picks the robot up and puts it
+crowd, someone moves a pallet overnight and the map is wrong, GNSS drops under
+a tree line, the wheels slip in mud, or somebody picks the robot up and puts it
 down somewhere else.
 
-The usual failure mode is not that localization gets *slightly* worse. It is that
-the robot **keeps driving at full speed on a belief it should no longer trust**,
-and then needs a human.
+The usual failure mode is not that localization gets *slightly* worse. It is
+that the robot **keeps driving at full speed on a belief it should no longer
+trust**, and then needs a human.
 
 This project treats localization quality as a **first-class control input**:
 
@@ -32,7 +34,7 @@ This project treats localization quality as a **first-class control input**:
 sensor quality signals  ->  health score [0,1]  ->  state  ->  behaviour
      lidar / imu / gnss           fused          EXCELLENT   full speed
      slip / covariance          + veto           HEALTHY     0.85x
-     map consistency          + hysteresis       DEGRADED    proportional slow-down
+     map / loop closure       + hysteresis       DEGRADED    proportional slow-down
                                                  CRITICAL    stop + relocalize
                                                  LOST        safe stop + ask for help
 ```
@@ -42,56 +44,65 @@ sensor quality signals  ->  health score [0,1]  ->  state  ->  behaviour
 ## Architecture
 
 ```
-                        ┌──────────────────────────────┐
-   /scan /imu /odom     │        ira_sim               │  ← swappable: Gazebo /
-   /gnss/odom  ◄────────┤   world_sim_node             │    CARLA drop in here
-   /map_prior           │   + /sim/inject_fault        │    (docs/simulators.md)
-                        └──────────────┬───────────────┘
-                                       │ /cmd_vel
-        ┌──────────────────────────────┴───────────────────────────────┐
-        │                                                              │
-┌───────▼─────────┐   /map        ┌──────────────────┐                 │
-│  ira_mapping    ├──────────────►│ ira_localization │                 │
-│ lifelong_map    │  /map_consis. │ localization     │                 │
-│  static/dynamic │◄──────────────┤   EKF + scan match│                │
-│  person removal │ /localiz/pose │   + GNSS + slip   │                │
-└─────────────────┘               └────────┬─────────┘                 │
-                                           │ /localization/signals     │
-                                  ┌────────▼──────────┐                │
-                                  │ localization_     │  ★ RESEARCH    │
-                                  │ health_node       │    CONTRIBUTION│
-                                  └────────┬──────────┘                │
-                                /localization/health                   │
-        ┌──────────────────────────────────┼───────────────────────┐   │
-┌───────▼────────┐   /plan          ┌──────▼─────────┐             │   │
-│  ira_mission   ├─────────────────►│  ira_planning  │             │   │
-│ mission_manager│◄─────────────────┤ local_planner  ├──────────┐  │   │
-│  coverage FSM  │  goal_reached /  │  pure pursuit  │          │  │   │
-│  dock / resume │  blocked         │  + DWA rollout │   /cmd_vel_nav  │
-│  lane recovery │                  └────────────────┘          │  │   │
-└────────────────┘                  ┌────────────────┐          │  │   │
-                                    │ safety_monitor │◄─────────┘  │   │
-                                    │  hard stop     ├─────────────┼───┘
-                                    └────────────────┘   /cmd_vel  │
+          ┌──────────── SIMULATOR (interchangeable) ─────────────┐
+          │  ira_sim (built-in)  │  Gazebo gz-sim  │   CARLA     │
+          └──────────┬───────────┴────────┬────────┴──────┬──────┘
+                     │  /scan /imu /odom /gnss /map_prior │
+                     └───────────────┬────────────────────┘
+                                     │              ▲ /cmd_vel
+        ┌────────────────────────────┴──────────────┴──────────────┐
+        │                                                          │
+┌───────▼─────────┐  /map        ┌──────────────────┐              │
+│  ira_mapping    ├─────────────►│ ira_localization │              │
+│ lifelong_map    │ /map_consist.│ localization     │              │
+│ static/dynamic  │◄─────────────┤  EKF + scan match│              │
+│ person removal  │/localiz/pose │  + GNSS + slip   │              │
+└─────────────────┘              └───┬──────────┬───┘              │
+                                     │          │ /localization/   │
+                   ┌─────────────────▼───┐      │        signals   │
+                   │     ira_slam        │      │                  │
+                   │  pose_graph_node    │ ┌────▼─────────────┐    │
+                   │  GTSAM iSAM2, or    │ │ localization_    │    │
+                   │  built-in optimiser │ │ health_node      │ ★  │
+                   │  loop closures      │ └────────┬─────────┘    │
+                   └──────────┬──────────┘          │              │
+                   /slam/loop_quality ──────────────┤              │
+                                        /localization/health       │
+        ┌────────────────────────────────────┼──────────────────┐  │
+┌───────▼────────┐   /plan          ┌────────▼───────┐          │  │
+│  ira_mission   ├─────────────────►│  ira_planning  │          │  │
+│ mission_manager│◄─────────────────┤ local_planner  ├───────┐  │  │
+│  coverage FSM  │ goal_reached /   │  pure pursuit  │       │  │  │
+│  dock / resume │ blocked          │  + DWA rollout │  /cmd_vel_nav│
+│  lane recovery │                  └────────────────┘       │  │  │
+└────────────────┘                  ┌────────────────┐       │  │  │
+                                    │ safety_monitor │◄──────┘  │  │
+                                    │  hard stop     ├──────────┼──┘
+                                    └────────────────┘ /cmd_vel │
 ```
 
+★ = the research contribution.
+
 **Only `safety_monitor` publishes `/cmd_vel`.** Everything upstream publishes
-`/cmd_vel_nav`. That single rule means no planner bug can drive the robot into a
-wall, and the localization LOST state is enforced independently of whatever the
-planner believes.
+`/cmd_vel_nav`. That single rule means no planner bug can drive the robot into
+a wall, and the localization LOST state is enforced independently of whatever
+the planner believes.
 
 ### Packages
 
 | Package | Language | What it does |
 |---|---|---|
-| `ira_core` | C++17 header-only | All algorithms. Zero ROS dependency, unit tested standalone. |
+| `ira_core` | C++17 header-only | All algorithms. Zero ROS dependency, 44 unit tests. |
 | `ira_interfaces` | IDL | 5 messages, 3 services. |
-| `ira_sim` | C++ | Headless 2D world, sensors, moving people, fault injection. |
+| `ira_sim` | C++ | Headless 2D world, sensors, moving people, 11 injectable faults. |
 | `ira_localization` | C++ | EKF + scan matching + GNSS + **health supervisor**. |
+| `ira_slam` | C++ | **Pose graph: GTSAM iSAM2, or built-in optimiser.** |
 | `ira_mapping` | C++ | Lifelong static/dynamic map, person rejection. |
 | `ira_planning` | C++ | Pure pursuit + obstacle avoidance, crop-row perception. |
 | `ira_mission` | C++ | Coverage FSM, docking, recovery, safety gate. |
 | `ira_description` | URDF/xacro | Both robots. |
+| `ira_gazebo` | SDF/launch | **Warehouse and crop-field worlds, gz bridge.** |
+| `ira_carla` | Python/launch | **CARLA bridge and timed weather scenarios.** |
 | `ira_bringup` | launch/YAML | Demos, tuned params, the `mode` ablation switch. |
 | `ira_benchmark` | Python | Metrics, fault scenarios, comparison report. |
 
@@ -110,9 +121,18 @@ cd industrial-robust-autonomy
 docker build -t industrial-robust-autonomy:latest -f docker/Dockerfile .
 ```
 
+GTSAM is compiled from source in this image, so the first build is slow
+(roughly 15–30 minutes). For a fast image without GTSAM, Gazebo or the CARLA
+client — the stack still builds and runs — use:
+
+```bash
+./run.sh --slim
+```
+
 ### 2. Exec into the container
 
-The repository is mounted at `/ws`, so everything you build stays in your working copy.
+The repository is mounted at `/ws`, so everything you build stays in your
+working copy.
 
 ```bash
 docker run --rm -it \
@@ -122,7 +142,11 @@ docker run --rm -it \
   industrial-robust-autonomy:latest bash
 ```
 
-> Shortcut for both steps: `./run.sh` (add `--gui` to forward X11 for RViz).
+> Shortcut for both steps: `./run.sh` (`--gui` to forward X11 for RViz and the
+> Gazebo GUI; `--exec` to open a second shell in the running container).
+
+The banner on entry reports which optional back ends this container actually
+has — GTSAM, Gazebo, CARLA client — rather than what the docs hope it has.
 
 ### 3. Build the workspace — inside the container
 
@@ -130,6 +154,12 @@ The image installs dependencies only; you build it yourself.
 
 ```bash
 colcon build --symlink-install
+```
+
+Watch for this line, which tells you which SLAM back end you got:
+
+```
+ira_slam: GTSAM 4.2.2 found -- building with the iSAM2 back end
 ```
 
 ### 4. Source the overlay
@@ -141,22 +171,26 @@ source install/setup.bash
 ### 5. Launch
 
 ```bash
-# Profile A -- indoor cleaning robot
+# Built-in simulator (no GPU needed)
 ros2 launch ira_bringup cleaning_demo.launch.py
-
-# Profile B -- outdoor agricultural robot
 ros2 launch ira_bringup agriculture_demo.launch.py
 
-# With RViz (needs ./run.sh --gui or an X server)
+# Gazebo
+ros2 launch ira_gazebo gazebo.launch.py profile:=cleaning
+ros2 launch ira_gazebo gazebo.launch.py profile:=agriculture
+
+# CARLA (server must be running on the host)
+ros2 launch ira_carla carla.launch.py weather:=storm_rolls_in
+
+# With RViz
 ros2 launch ira_bringup cleaning_demo.launch.py rviz:=true
 
-# Ablated baseline for comparison
+# Ablated baseline, for comparison
 ros2 launch ira_bringup cleaning_demo.launch.py mode:=baseline
 ```
 
-The robot plans a boustrophedon coverage path, starts cleaning, and prints mission
-state transitions. Leave it running and open a second shell into the same container
-(`docker exec -it ira_dev bash`, then `source install/setup.bash`) to inject faults.
+Open a second shell into the same container (`./run.sh --exec`, then
+`source install/setup.bash`) to inject faults while a mission runs.
 
 ### Run the unit tests
 
@@ -165,15 +199,16 @@ colcon test --packages-select ira_core
 colcon test-result --verbose
 ```
 
-34 tests across 13 suites covering the grid map, likelihood field, EKF, slip
-detector, scan matcher, global relocalization, health supervisor, coverage
-planner, controller, lifelong map, crop-row detector and headland turns.
+**44 tests across 15 suites** covering the grid map, likelihood field, EKF,
+slip detector, scan matcher, global relocalization, health supervisor,
+coverage planner, controller, lifelong map, crop-row detector, headland turns,
+**pose-graph optimiser and keyframe selection**.
 
 ---
 
 ## Breaking it on purpose
 
-This is the part worth watching. Every fault is injected live through a service.
+Every fault is injected live through a service.
 
 ```bash
 # Blind the LiDAR completely
@@ -211,6 +246,7 @@ Watch what happens:
 ```bash
 ros2 topic echo /localization/health     # score, state, speed_scale, reason
 ros2 topic echo /mission/status          # coverage %, interventions, recoveries
+ros2 topic echo /slam/loop_closures      # pose-graph closures accepted
 ros2 topic echo /safety/reason           # why the safety gate intervened
 ```
 
@@ -221,10 +257,15 @@ ros2 topic echo /safety/reason           # why the safety gate intervened
 | LiDAR dropout | drifts on odometry, keeps full speed, ends up lost | health collapses in ~1 s, robot slows then stops, resumes when LiDAR returns |
 | Kidnapped robot | tracks a pose that no longer exists | match score floors, global relocalization recovers the pose, mission resumes at the same coverage index |
 | Wheel slip | odometry over-reports distance, coverage map corrupted | gyro/wheel disagreement inflates process noise, speed drops, covariance stays honest |
-| GNSS outage | position jumps when the fix returns | GNSS is de-weighted, LiDAR row-following carries the robot, the returning fix is re-integrated gradually |
+| GNSS outage | position jumps when the fix returns | GNSS de-weighted, LiDAR row-following carries the robot, the returning fix is re-integrated gradually |
 | Crowd | replans forever or freezes | people are classified and never written into the map; the robot waits, then continues |
 | Moved furniture | map mismatch degrades localization silently | lifelong layer demotes stale cells, promotes persistent new ones |
 | Blocked lane | mission stalls, needs a human | lane is skipped, recorded, and retried at the end of the pass |
+| Second pass over the same floor | drift accumulates unboundedly | pose graph closes the loop and corrects the whole trajectory |
+
+Fault injection is implemented by the built-in simulator. See
+[docs/simulators.md](docs/simulators.md) for what each simulator can and
+cannot do.
 
 ---
 
@@ -232,7 +273,7 @@ ros2 topic echo /safety/reason           # why the safety gate intervened
 
 The whole ablation is one launch argument, because `mode` fans out to every
 adaptive feature (`use_health`, `use_recovery`, `use_slip_adaptation`,
-`auto_relocalize`, `enforce_health`):
+`auto_relocalize`, `enforce_health`, `use_loop_closure`):
 
 ```bash
 # Full matrix: every scenario x {baseline, adaptive}, then the report
@@ -247,8 +288,8 @@ ros2 run ira_benchmark compare_runs --results-dir results
 ```
 
 Each run writes `results/<scenario>_<mode>_<timestamp>.json` (summary) and
-`..._timeseries.csv` (per-sample trajectory, health and coverage), and
-`results/comparison.md` is regenerated from all of them.
+`..._timeseries.csv` (per-sample trajectory, health, coverage, loop closures
+and weather), and `results/comparison.md` is regenerated from all of them.
 
 ### Metrics reported
 
@@ -260,12 +301,14 @@ Each run writes `results/<scenario>_<mode>_<timestamp>.json` (summary) and
 | `interventions` | times a human would have been needed — **the deployment metric** |
 | `recoveries` | failures the robot handled by itself |
 | `relocalizations` | successful global recoveries |
+| `loop_closures` | pose-graph closures accepted |
 | `seconds_degraded` | time spent knowingly operating at reduced confidence |
+| `weather_seconds` | time in each weather state (CARLA runs) |
 | `collisions` | contacts with the world |
 
 `interventions` and `collisions` are the numbers that decide whether a cleaning
-robot is deployable. ATE is reported because reviewers expect it, not because it
-is what fails in the field.
+robot is deployable. ATE is reported because reviewers expect it, not because
+it is what fails in the field.
 
 ---
 
@@ -273,8 +316,8 @@ is what fails in the field.
 
 `src/ira_core/include/ira_core/localization_health.hpp`
 
-Six normalised sub-scores are fused with configurable weights, then three things
-are done that a plain weighted average would get wrong:
+Six normalised sub-scores are fused with configurable weights, then three
+things are done that a plain weighted average would get wrong:
 
 1. **Veto term.** `score = min(score, 0.35 + 0.65 * min(s_lidar, s_covariance))`.
    Without this, healthy odometry and a healthy IMU average away a completely
@@ -287,31 +330,61 @@ are done that a plain weighted average would get wrong:
 3. **Staleness decay.** Going N seconds with no accepted correction pulls the
    score down on its own, regardless of what the instantaneous signals say.
 
-Plus hysteresis on the state thresholds so the mission does not chatter between
-`DEGRADED` and `HEALTHY` at the boundary.
+Plus hysteresis on the state thresholds so the mission does not chatter.
 
-Weights are profile-specific and live in
-`src/ira_bringup/config/{cleaning,agriculture}.yaml`. Indoors the LiDAR carries
-0.32 and GNSS 0.0; outdoors the LiDAR drops to 0.22 and GNSS rises to 0.26,
-because a crop row is a far weaker geometric constraint than a warehouse wall.
+Weights are profile-specific. Indoors the LiDAR carries 0.32 and GNSS 0.0;
+outdoors the LiDAR drops to 0.22 and GNSS rises to 0.26, because a crop row is
+a far weaker geometric constraint than a warehouse wall.
+
+With `ira_slam` running, the supervisor's `loop_closure_quality` input is a
+**real** loop-closure score from the pose graph rather than an approximation
+from the latest scan match — and it decays with time since the last accepted
+closure, because a stale closure is weak evidence that the map is still
+consistent.
 
 See [docs/health_supervisor.md](docs/health_supervisor.md).
 
 ---
 
+## Pose-graph SLAM
+
+`ira_slam` runs **GTSAM iSAM2** when GTSAM is found at configure time, and a
+built-in sparse Gauss-Newton optimiser (`ira_core/pose_graph.hpp`) when it is
+not. Same factor types, same Huber robust kernel on loop closures, one
+interface. `find_package(GTSAM QUIET)` means **the build never fails for want
+of GTSAM**, and CI tests both paths.
+
+Measured on a 40-step square loop with 1 cm per-step noise:
+
+| Scenario | Closures | Mean error | Endpoint error |
+|---|---|---|---|
+| One lap, 41 nodes | 1 | 0.207 → 0.214 m | **0.507 → 0.0003 m** |
+| Two laps, 81 nodes | 9 | **0.482 → 0.024 m** | 0.618 → 0.005 m |
+
+A single closure pins the revisited pose but has only one constraint to
+redistribute error around the loop, so the mean barely moves. Two laps — a
+robot covering the same floor twice — is the realistic case, and there the mean
+error drops 20×.
+
+See [docs/pose_graph.md](docs/pose_graph.md).
+
+---
+
 ## Robots
 
-Both defined as xacro, both published by `robot_state_publisher`.
+Both defined as xacro, both published by `robot_state_publisher`, and both
+reused unchanged by the Gazebo variants (which add sensor and drive plugins,
+never a second copy of the kinematics).
 
-**`cleaning_robot.urdf.xacro`** — differential drive, 0.72 x 0.56 m, 2D safety
+**`cleaning_robot.urdf.xacro`** — differential drive, 0.72 × 0.56 m, 2D safety
 LiDAR, IMU, forward depth camera, and a cleaning head whose width *is* the
 coverage planner's `tool_width` (kept numerically in sync on purpose).
 
 **`ag_robot.urdf.xacro`** — four-wheel, 0.95 m track to straddle a crop row,
-0.24 m wheels for ground clearance, RTK-GNSS antenna on a mast, rear implement bar.
+0.24 m wheels for ground clearance, RTK-GNSS antenna on a mast, rear implement
+bar.
 
 ```bash
-# Inspect either one
 ros2 run xacro xacro src/ira_description/urdf/ag_robot.urdf.xacro
 ```
 
@@ -319,13 +392,16 @@ ros2 run xacro xacro src/ira_description/urdf/ag_robot.urdf.xacro
 
 ## Simulator independence
 
-`ira_sim` is a headless 2D simulator, written so the entire stack runs and
-CI-tests in one container with no GPU. It presents exactly the ROS graph a
-photorealistic simulator would (`/scan`, `/imu`, `/odom`, `/gnss/odom`,
-`/cmd_vel`, TF), so **no autonomy package knows which simulator it is talking
-to**. Swapping in Gazebo or CARLA is a launch-file change, not a code change.
+| | built-in | Gazebo | CARLA |
+|---|---|---|---|
+| Runs in CI, no GPU | **yes** | no | no |
+| Exact fault injection | **11 faults** | no | no |
+| 3D geometry and contact | no | **yes** | yes |
+| Weather and lighting | no | static | **yes** |
 
-Bridge notes for both: [docs/simulators.md](docs/simulators.md).
+Every autonomy node consumes the same topics regardless of source, so changing
+simulator is a launch argument (`sim:=builtin|gazebo|carla|none`), not a code
+change. Full contract and caveats: [docs/simulators.md](docs/simulators.md).
 
 ---
 
@@ -334,18 +410,21 @@ Bridge notes for both: [docs/simulators.md](docs/simulators.md).
 ```
 industrial-robust-autonomy/
 ├── src/
-│   ├── ira_core/           # header-only algorithms + 34 unit tests
+│   ├── ira_core/           # header-only algorithms + 44 unit tests
 │   ├── ira_interfaces/     # msg/srv definitions
 │   ├── ira_sim/            # headless simulator + fault injection
 │   ├── ira_localization/   # EKF, scan matching, health supervisor
+│   ├── ira_slam/           # pose graph: GTSAM iSAM2 or built-in
 │   ├── ira_mapping/        # lifelong static/dynamic mapping
 │   ├── ira_planning/       # local planner, crop-row perception
 │   ├── ira_mission/        # coverage FSM, safety monitor
 │   ├── ira_description/    # URDF/xacro + RViz config
+│   ├── ira_gazebo/         # SDF worlds, gz plugins, ros_gz bridge
+│   ├── ira_carla/          # CARLA bridge + weather scenarios
 │   ├── ira_bringup/        # launch files + tuned parameters
 │   └── ira_benchmark/      # metrics, scenarios, comparison report
 ├── docker/                 # Dockerfile, entrypoint, compose
-├── docs/                   # architecture, faults, simulators, supervisor
+├── docs/                   # architecture, supervisor, pose graph, faults, simulators
 ├── results/                # benchmark output (gitignored)
 ├── .github/workflows/ci.yml
 └── run.sh
@@ -355,8 +434,22 @@ industrial-robust-autonomy/
 
 - [docs/architecture.md](docs/architecture.md) — node-by-node data flow and design decisions
 - [docs/health_supervisor.md](docs/health_supervisor.md) — the research contribution in detail
+- [docs/pose_graph.md](docs/pose_graph.md) — GTSAM iSAM2, the fallback optimiser, loop closure
 - [docs/faults.md](docs/faults.md) — every fault, its magnitude, and the expected response
-- [docs/simulators.md](docs/simulators.md) — Gazebo and CARLA bridges
+- [docs/simulators.md](docs/simulators.md) — the simulator contract, Gazebo and CARLA
+
+## Status
+
+Verified: `ira_core` compiles clean under `-Wall -Wextra -Wpedantic`, 44/44
+unit tests pass, all four robot descriptions expand through xacro with their
+kinematic trees validated, both Gazebo worlds parse and rasterise, the
+GNSS projection and the CARLA point-cloud reduction are unit-tested, and a
+static audit confirms every launch reference, package dependency, interface
+field and YAML parameter resolves.
+
+The ROS nodes have not yet been compiled against a real ROS 2 installation —
+ROS 2 is not installable in the environment this was written in. Expect a small
+number of `colcon build` fixes on first run; CI is configured to catch them.
 
 ## Demo videos
 
@@ -364,7 +457,7 @@ industrial-robust-autonomy/
 |---|---|
 | Profile A — cleaning coverage with a kidnapped-robot recovery | _add link_ |
 | Profile B — crop-row following through a GNSS outage | _add link_ |
-| Failure gauntlet — the compound scenario, baseline vs adaptive | _add link_ |
+| Failure gauntlet — compound scenario, baseline vs adaptive | _add link_ |
 
 ## License
 

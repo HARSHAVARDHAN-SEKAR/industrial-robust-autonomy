@@ -27,6 +27,7 @@ METRICS = [
     ('recoveries', 'Autonomous recoveries', 'higher', '{:.2f}'),
     ('relocalizations', 'Relocalizations', 'higher', '{:.2f}'),
     ('collisions', 'Collisions', 'lower', '{:.2f}'),
+    ('loop_closures', 'Loop closures', 'higher', '{:.1f}'),
     ('seconds_degraded', 'Time degraded (s)', 'lower', '{:.1f}'),
 ]
 

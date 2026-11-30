@@ -1,0 +1,187 @@
+<?xml version="1.0"?>
+<!-- gz-sim sensor and plugin tags, kept separate from the kinematic
+     description so the robots stay usable with ira_sim, Gazebo or real
+     hardware without edits. Copyright 2026 Harshavardhan Sekar. Apache-2.0 -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- 2D safety LiDAR. gz topic: /scan, frame: base_scan.
+       update_rate matches ira_sim's 20 Hz so the autonomy stack sees the same
+       sensor cadence in both simulators. -->
+  <xacro:macro name="gz_lidar_2d" params="link:=base_scan samples:=360 range_max:=12.0 noise:=0.015">
+    <gazebo reference="${link}">
+      <sensor name="lidar_2d" type="gpu_lidar">
+        <topic>scan</topic>
+        <gz_frame_id>${link}</gz_frame_id>
+        <update_rate>20</update_rate>
+        <always_on>true</always_on>
+        <visualize>false</visualize>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>${samples}</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.14159</min_angle>
+              <max_angle>3.14159</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>1</samples>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.12</min>
+            <max>${range_max}</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>${noise}</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="gz_imu" params="link:=imu_link noise:=0.004">
+    <gazebo reference="${link}">
+      <sensor name="imu" type="imu">
+        <topic>imu</topic>
+        <gz_frame_id>${link}</gz_frame_id>
+        <update_rate>50</update_rate>
+        <always_on>true</always_on>
+        <imu>
+          <angular_velocity>
+            <z>
+              <noise type="gaussian">
+                <mean>0.0</mean>
+                <stddev>${noise}</stddev>
+              </noise>
+            </z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- RTK-class GNSS. The world's spherical_coordinates block supplies the
+       datum; the bridge converts the NavSat fix to /gnss/odom in ENU. -->
+  <xacro:macro name="gz_navsat" params="link:=gnss_link noise:=0.04">
+    <gazebo reference="${link}">
+      <sensor name="navsat" type="navsat">
+        <topic>navsat</topic>
+        <gz_frame_id>${link}</gz_frame_id>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <navsat>
+          <position_sensing>
+            <horizontal><noise type="gaussian"><stddev>${noise}</stddev></noise></horizontal>
+            <vertical><noise type="gaussian"><stddev>${noise}</stddev></noise></vertical>
+          </position_sensing>
+        </navsat>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="gz_depth_camera" params="link:=camera_link">
+    <gazebo reference="${link}">
+      <sensor name="depth_camera" type="rgbd_camera">
+        <topic>camera</topic>
+        <gz_frame_id>${link}</gz_frame_id>
+        <update_rate>15</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.21</horizontal_fov>
+          <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+          <clip><near>0.15</near><far>12.0</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Differential drive. Publishes odometry and the odom->base_link TF, and
+       subscribes /cmd_vel: exactly the contract ira_sim provides, so no
+       autonomy node can tell the two apart. -->
+  <xacro:macro name="gz_diff_drive"
+               params="wheel_separation wheel_radius max_linear:=0.6 max_angular:=1.2
+                       left:=left_wheel_joint right:=right_wheel_joint">
+    <gazebo>
+      <plugin filename="gz-sim-diff-drive-system"
+              name="gz::sim::systems::DiffDrive">
+        <left_joint>${left}</left_joint>
+        <right_joint>${right}</right_joint>
+        <wheel_separation>${wheel_separation}</wheel_separation>
+        <wheel_radius>${wheel_radius}</wheel_radius>
+        <odom_publish_frequency>20</odom_publish_frequency>
+        <topic>cmd_vel</topic>
+        <odom_topic>odom</odom_topic>
+        <tf_topic>tf_gz</tf_topic>
+        <frame_id>odom</frame_id>
+        <child_frame_id>base_link</child_frame_id>
+        <max_linear_velocity>${max_linear}</max_linear_velocity>
+        <max_angular_velocity>${max_angular}</max_angular_velocity>
+      </plugin>
+
+      <plugin filename="gz-sim-joint-state-publisher-system"
+              name="gz::sim::systems::JointStatePublisher">
+        <topic>joint_states</topic>
+        <joint_name>${left}</joint_name>
+        <joint_name>${right}</joint_name>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Four-wheel skid steer for the agricultural robot. -->
+  <xacro:macro name="gz_skid_drive"
+               params="wheel_separation wheel_radius max_linear:=1.0 max_angular:=0.9">
+    <gazebo>
+      <plugin filename="gz-sim-diff-drive-system"
+              name="gz::sim::systems::DiffDrive">
+        <left_joint>left_wheel_joint</left_joint>
+        <left_joint>rear_left_wheel_joint</left_joint>
+        <right_joint>right_wheel_joint</right_joint>
+        <right_joint>rear_right_wheel_joint</right_joint>
+        <wheel_separation>${wheel_separation}</wheel_separation>
+        <wheel_radius>${wheel_radius}</wheel_radius>
+        <odom_publish_frequency>20</odom_publish_frequency>
+        <topic>cmd_vel</topic>
+        <odom_topic>odom</odom_topic>
+        <tf_topic>tf_gz</tf_topic>
+        <frame_id>odom</frame_id>
+        <child_frame_id>base_link</child_frame_id>
+        <max_linear_velocity>${max_linear}</max_linear_velocity>
+        <max_angular_velocity>${max_angular}</max_angular_velocity>
+      </plugin>
+
+      <plugin filename="gz-sim-joint-state-publisher-system"
+              name="gz::sim::systems::JointStatePublisher">
+        <topic>joint_states</topic>
+        <joint_name>left_wheel_joint</joint_name>
+        <joint_name>right_wheel_joint</joint_name>
+        <joint_name>rear_left_wheel_joint</joint_name>
+        <joint_name>rear_right_wheel_joint</joint_name>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Ground-truth pose, for the benchmark only. No autonomy node reads it. -->
+  <xacro:macro name="gz_odometry_truth">
+    <gazebo>
+      <plugin filename="gz-sim-odometry-publisher-system"
+              name="gz::sim::systems::OdometryPublisher">
+        <odom_frame>map</odom_frame>
+        <robot_base_frame>base_link</robot_base_frame>
+        <odom_topic>ground_truth</odom_topic>
+        <odom_publish_frequency>20</odom_publish_frequency>
+        <dimensions>2</dimensions>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+</robot>

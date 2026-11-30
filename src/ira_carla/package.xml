@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ira_carla</name>
+  <version>1.0.0</version>
+  <description>
+    CARLA integration for outdoor perception-degradation testing: a bridge
+    adapting carla_ros_bridge topics onto this stack's simulator contract
+    (including a 3D point cloud to 2D scan reduction), and timed weather
+    scenarios -- rain, fog, sun glare -- used to evaluate the localization
+    health supervisor against conditions no synthetic fault reproduces.
+  </description>
+  <maintainer email="harshavardhan.sekar@example.com">Harshavardhan Sekar</maintainer>
+  <license>Apache-2.0</license>
+  <url type="repository">https://github.com/HARSHAVARDHAN-SEKAR/industrial-robust-autonomy</url>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>ira_bringup</exec_depend>
+  <exec_depend>ira_localization</exec_depend>
+  <exec_depend>ira_description</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <!-- carla_ros_bridge and the CARLA Python API are NOT declared as
+       dependencies: they are not in the ROS index, they are installed
+       separately, and this package builds and its nodes start without them.
+       See docs/simulators.md. -->
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

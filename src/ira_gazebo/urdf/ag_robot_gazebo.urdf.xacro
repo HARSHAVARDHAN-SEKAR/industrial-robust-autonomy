@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- Profile B for gz-sim: the shared agricultural-robot description plus
+     Gazebo sensors, GNSS and the four-wheel drive plugin. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ira_ag_robot">
+
+  <xacro:include filename="$(find ira_description)/urdf/ag_robot.urdf.xacro"/>
+  <xacro:include filename="$(find ira_gazebo)/urdf/gazebo_sensors.xacro"/>
+
+  <xacro:gz_lidar_2d link="base_scan" samples="360" range_max="10.0" noise="0.02"/>
+  <xacro:gz_imu link="imu_link" noise="0.005"/>
+  <xacro:gz_navsat link="gnss_link" noise="0.04"/>
+  <xacro:gz_depth_camera link="camera_link"/>
+  <xacro:gz_skid_drive wheel_separation="0.95" wheel_radius="0.24"
+                       max_linear="1.0" max_angular="0.9"/>
+  <xacro:gz_odometry_truth/>
+
+</robot>

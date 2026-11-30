@@ -109,6 +109,17 @@ public:
       "gnss/odom", 10,
       [this](nav_msgs::msg::Odometry::SharedPtr msg) {onGnss(msg);});
 
+    // The pose-graph back end reports a real loop-closure quality. When
+    // ira_slam is not running this stays unset and the scan-match
+    // approximation below is used instead.
+    sub_loop_quality_ = create_subscription<std_msgs::msg::Float32>(
+      "slam/loop_quality", 10,
+      [this](std_msgs::msg::Float32::SharedPtr msg) {
+        loop_quality_ = msg->data;
+        last_loop_quality_time_ = now();
+        have_loop_quality_ = true;
+      });
+
     sub_consistency_ = create_subscription<std_msgs::msg::Float32>(
       "map_consistency", 10,
       [this](std_msgs::msg::Float32::SharedPtr msg) {map_consistency_ = msg->data;});
@@ -391,7 +402,13 @@ private:
     sig.wheel_slip = static_cast<float>(slip_.slip());
     sig.pose_covariance_trace = static_cast<float>(ekf_.covarianceTrace());
     sig.map_consistency = static_cast<float>(map_consistency_);
-    sig.loop_closure_quality = static_cast<float>(std::min(1.0, match_score / 0.5));
+    // A real loop closure is far better evidence than a single scan match,
+    // so use it when the pose graph is running and its report is fresh.
+    const bool loop_fresh = have_loop_quality_ &&
+      (t - last_loop_quality_time_).seconds() < 5.0;
+    sig.loop_closure_quality = loop_fresh
+      ? static_cast<float>(loop_quality_)
+      : static_cast<float>(std::min(1.0, match_score / 0.5));
     sig.seconds_since_correction = static_cast<float>((t - last_correction_).seconds());
     pub_signals_->publish(sig);
   }
@@ -434,6 +451,9 @@ private:
   double lidar_valid_ratio_{0.0};
   double imu_innovation_{0.0};
   double map_consistency_{1.0};
+  double loop_quality_{0.0};
+  bool have_loop_quality_{false};
+  rclcpp::Time last_loop_quality_time_{0, 0, RCL_ROS_TIME};
   int lost_counter_{0};
   int relocalization_count_{0};
 
@@ -449,6 +469,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_gnss_;
   rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr sub_consistency_;
+  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr sub_loop_quality_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pub_pose_;
   rclcpp::Publisher<ira_interfaces::msg::LocalizationSignals>::SharedPtr pub_signals_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;

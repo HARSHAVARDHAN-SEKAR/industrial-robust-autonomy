@@ -43,4 +43,10 @@ target_include_directories(localization_health_node PRIVATE ${EIGEN3_INCLUDE_DIR
 ament_target_dependencies(localization_health_node ${IRA_DEPS})
 install(TARGETS localization_health_node DESTINATION lib/${PROJECT_NAME})
 
+# Shared sensor-preprocessing helper, used by the Gazebo and CARLA bridges.
+install(
+  PROGRAMS scripts/gnss_to_odom.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()

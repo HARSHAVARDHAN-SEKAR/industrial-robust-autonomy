@@ -1,0 +1,41 @@
+# CARLA bridge parameters, Profile B (outdoor agricultural robot).
+#
+# CARLA's LiDAR is 3D and mounted higher than the 2D safety scanner the stack
+# assumes, so the reduction band and the range gate are the two values worth
+# tuning when you change the sensor definition in the CARLA spawn config.
+
+carla_bridge:
+  ros__parameters:
+    role_name: "ego_vehicle"
+    scan_beams: 360
+    range_min: 0.3
+    # CARLA's outdoor scenes are far larger than a field, but the row
+    # detector only cares about returns within a few metres; a long range
+    # just adds spurious structure from buildings and traffic.
+    range_max: 30.0
+    # Keep a tight band around the sensor plane: too wide and the ground
+    # plane and overhanging foliage both become "obstacles".
+    z_min: -0.35
+    z_max: 0.35
+    publish_odom_tf: true
+    scan_frame: "base_scan"
+    imu_frame: "imu_link"
+
+gnss_to_odom:
+  ros__parameters:
+    # CARLA towns use their own geodetic origin; taking the datum from the
+    # first fix makes the stack agnostic to which town is loaded.
+    use_first_fix_as_datum: true
+    frame_id: "map"
+    child_frame_id: "gnss_link"
+    default_variance: 0.04
+    origin_x: 0.0
+    origin_y: 0.0
+
+weather_scenario:
+  ros__parameters:
+    scenario: "storm_rolls_in"
+    host: "localhost"
+    port: 2000
+    timeout: 10.0
+    loop: false

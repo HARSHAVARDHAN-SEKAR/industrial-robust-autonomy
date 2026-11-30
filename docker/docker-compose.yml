@@ -3,7 +3,7 @@
 #   docker compose -f docker/docker-compose.yml build
 #   docker compose -f docker/docker-compose.yml run --rm autonomy
 #
-# The repository is mounted at /ws, so anything you build or record inside the
+# The repository is mounted at /ws, so anything built or recorded inside the
 # container lands in your working copy.
 
 services:
@@ -11,6 +11,13 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        # Set any of these to false for a much faster, smaller image. The
+        # workspace still builds: ira_slam falls back to its own optimiser and
+        # the built-in simulator needs neither Gazebo nor CARLA.
+        BUILD_GTSAM: "true"
+        INSTALL_GAZEBO: "true"
+        INSTALL_CARLA_CLIENT: "true"
     image: industrial-robust-autonomy:latest
     container_name: ira_dev
     stdin_open: true
@@ -20,7 +27,10 @@ services:
     environment:
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
       - RCUTILS_COLORIZED_OUTPUT=1
-      # Uncomment together with the X11 volume below to get RViz on Linux.
+      # CARLA runs on the host, not in this container.
+      - CARLA_HOST=${CARLA_HOST:-localhost}
+      - CARLA_PORT=${CARLA_PORT:-2000}
+      # Uncomment these and the X11 volume below for RViz / the Gazebo GUI.
       # - DISPLAY=${DISPLAY}
       # - QT_X11_NO_MITSHM=1
     volumes:

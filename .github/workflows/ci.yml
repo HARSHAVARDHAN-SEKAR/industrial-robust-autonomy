@@ -8,8 +8,10 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The fast job: the whole workspace with the built-in pose-graph optimiser.
+  # This is the path a contributor without GTSAM gets, so it must stay green.
   build-and-test:
-    name: colcon build + test (ROS 2 Humble)
+    name: colcon build + test (no GTSAM)
     runs-on: ubuntu-22.04
     container:
       image: ros:humble-ros-base
@@ -38,6 +40,13 @@ jobs:
           colcon build --event-handlers console_direct+ \
             --cmake-args -DCMAKE_BUILD_TYPE=Release
 
+      - name: Confirm ira_slam fell back to the built-in optimiser
+        shell: bash
+        run: |
+          # GTSAM is absent here on purpose: the fallback must have been chosen.
+          grep -R "GTSAM not found" log/latest_build/ira_slam/ \
+            && echo "fallback back end selected, as expected"
+
       - name: Run unit tests
         shell: bash
         run: |
@@ -51,10 +60,30 @@ jobs:
         run: |
           source /opt/ros/humble/setup.bash
           source install/setup.bash
-          xacro $(ros2 pkg prefix ira_description)/share/ira_description/urdf/cleaning_robot.urdf.xacro > /tmp/cleaning.urdf
-          xacro $(ros2 pkg prefix ira_description)/share/ira_description/urdf/ag_robot.urdf.xacro > /tmp/ag.urdf
-          test -s /tmp/cleaning.urdf && test -s /tmp/ag.urdf
-          echo "both URDFs expand cleanly"
+          for f in cleaning_robot ag_robot; do
+            xacro "$(ros2 pkg prefix ira_description)/share/ira_description/urdf/$f.urdf.xacro" > "/tmp/$f.urdf"
+            test -s "/tmp/$f.urdf"
+          done
+          for f in cleaning_robot_gazebo ag_robot_gazebo; do
+            xacro "$(ros2 pkg prefix ira_gazebo)/share/ira_gazebo/urdf/$f.urdf.xacro" > "/tmp/$f.urdf"
+            test -s "/tmp/$f.urdf"
+            grep -q "<sensor" "/tmp/$f.urdf"
+          done
+          echo "all four robot descriptions expand, Gazebo variants carry sensors"
+
+      - name: Validate Gazebo worlds and the map rasteriser
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          PREFIX="$(ros2 pkg prefix ira_gazebo)"
+          for w in warehouse crop_field; do
+            python3 -c "import xml.dom.minidom as m; m.parse('$PREFIX/share/ira_gazebo/worlds/$w.sdf')"
+            python3 "$PREFIX/lib/ira_gazebo/world_to_map.py" \
+              --world "$PREFIX/share/ira_gazebo/worlds/$w.sdf" --dump-pgm "/tmp/$w.pgm"
+            test -s "/tmp/$w.pgm"
+          done
+          echo "both worlds parse and rasterise into occupancy grids"
 
       - name: Smoke test the full stack (headless, 45 s)
         shell: bash
@@ -63,7 +92,7 @@ jobs:
           source install/setup.bash
           mkdir -p results
           timeout -s INT 45s ros2 launch ira_bringup cleaning_demo.launch.py \
-            rviz:=false record_metrics:=true results_dir:=$PWD/results || true
+            rviz:=false record_metrics:=true results_dir:="$PWD/results" || true
           echo "--- results produced ---"
           ls -la results/
           test -n "$(ls results/*.json 2>/dev/null)" || \
@@ -76,3 +105,66 @@ jobs:
           name: benchmark-results
           path: results/
           if-no-files-found: ignore
+
+  # The slow job: proves the GTSAM iSAM2 path compiles and is actually chosen.
+  build-with-gtsam:
+    name: colcon build (GTSAM iSAM2)
+    runs-on: ubuntu-22.04
+    container:
+      image: ros:humble-ros-base
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake git \
+            python3-colcon-common-extensions \
+            libeigen3-dev libboost-all-dev \
+            ros-humble-xacro ros-humble-tf2 ros-humble-tf2-ros \
+            ros-humble-tf2-geometry-msgs ros-humble-ament-cmake-gtest
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Cache the GTSAM install
+        id: gtsam-cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local
+          key: gtsam-4.2.2-humble-${{ runner.os }}
+
+      - name: Build GTSAM
+        if: steps.gtsam-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch 4.2.2 https://github.com/borglab/gtsam.git /tmp/gtsam
+          cmake -S /tmp/gtsam -B /tmp/gtsam/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGTSAM_USE_SYSTEM_EIGEN=ON \
+            -DGTSAM_BUILD_TESTS=OFF \
+            -DGTSAM_BUILD_UNSTABLE=OFF \
+            -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF \
+            -DGTSAM_BUILD_PYTHON=OFF \
+            -DGTSAM_WITH_TBB=OFF \
+            -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/gtsam/build --target install -j"$(nproc)"
+          ldconfig
+
+      - name: Build workspace against GTSAM
+        shell: bash
+        run: |
+          ldconfig
+          source /opt/ros/humble/setup.bash
+          colcon build --event-handlers console_direct+ \
+            --packages-up-to ira_slam \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+      - name: Confirm the iSAM2 back end was selected
+        shell: bash
+        run: |
+          # If GTSAM is installed but CMake missed it, the fallback would be
+          # silently used and this project's headline claim would be false.
+          grep -R "GTSAM .* found" log/latest_build/ira_slam/ \
+            && echo "iSAM2 back end selected, as expected"

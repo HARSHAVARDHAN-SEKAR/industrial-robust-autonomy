@@ -120,3 +120,24 @@ safety_monitor:
     front_half_angle: 0.8
     cmd_timeout: 0.6
     max_linear: 1.0
+
+pose_graph:
+  ros__parameters:
+    # Outdoors a crop row is a weak, repetitive constraint: closures need a
+    # wider search, a looser score, and GNSS priors to stay anchored. The
+    # larger loop_min_node_gap guards against matching the wrong row.
+    use_gnss: true
+    use_loop_closure: true
+    optimize_period: 1.5
+    keyframe_distance: 1.00
+    keyframe_angle: 0.50
+    odom_sigma_xy: 0.08
+    odom_sigma_theta: 0.05
+    loop_sigma_xy: 0.15
+    loop_sigma_theta: 0.08
+    loop_accept_score: 0.40
+    loop_search_radius: 5.0
+    loop_min_node_gap: 20
+    loop_max_candidates: 4
+    loop_max_correction: 2.0
+    quality_decay_seconds: 180.0

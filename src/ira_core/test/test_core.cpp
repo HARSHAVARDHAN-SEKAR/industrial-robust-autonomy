@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <random>
 #include <vector>
 
 #include "ira_core/controller.hpp"
@@ -10,6 +11,7 @@
 #include "ira_core/grid_map.hpp"
 #include "ira_core/lifelong_map.hpp"
 #include "ira_core/localization_health.hpp"
+#include "ira_core/pose_graph.hpp"
 #include "ira_core/row_navigation.hpp"
 
 using namespace ira_core;  // NOLINT
@@ -712,4 +714,236 @@ TEST(FieldMission, BuildsAlternatingRows)
   ASSERT_GT(row1.size(), 2u);
   EXPECT_GT(row0.back().x, row0.front().x);
   EXPECT_LT(row1.back().x, row1.front().x);
+}
+
+// ------------------------------------------------------------- pose graph --
+
+namespace
+{
+
+/// Ground truth for a closed square loop of `steps` odometry increments.
+std::vector<Pose2D> squareLoopTruth(int steps)
+{
+  std::vector<Pose2D> truth{Pose2D(0, 0, 0)};
+  for (int i = 0; i < steps; ++i) {
+    const Pose2D s(0.5, 0.0, (i % 10 == 9) ? M_PI / 2 : 0.0);
+    truth.push_back(composePose(truth.back(), s));
+  }
+  return truth;
+}
+
+double avgError(const PoseGraph2D & g, const std::vector<Pose2D> & truth)
+{
+  double e = 0.0;
+  for (size_t i = 0; i < truth.size(); ++i) {
+    e += std::hypot(g.node(i).x - truth[i].x, g.node(i).y - truth[i].y);
+  }
+  return e / static_cast<double>(truth.size());
+}
+
+double maxError(const PoseGraph2D & g, const std::vector<Pose2D> & truth)
+{
+  double e = 0.0;
+  for (size_t i = 0; i < truth.size(); ++i) {
+    e = std::max(e, std::hypot(g.node(i).x - truth[i].x, g.node(i).y - truth[i].y));
+  }
+  return e;
+}
+
+/// Build a noisy odometry chain over the given truth, returning the graph.
+PoseGraph2D noisyChain(const std::vector<Pose2D> & truth, unsigned seed)
+{
+  std::mt19937 rng(seed);
+  std::normal_distribution<double> nxy(0.0, 0.01), nth(0.0, 0.012);
+  PoseGraph2D g;
+  Pose2D dr(0, 0, 0);
+  g.addNode(dr);
+  for (size_t i = 0; i + 1 < truth.size(); ++i) {
+    const Pose2D s = relativePose(truth[i], truth[i + 1]);
+    const Pose2D noisy(s.x + nxy(rng), s.y + nxy(rng), s.theta + nth(rng));
+    dr = composePose(dr, noisy);
+    g.addNode(dr);
+    g.addBetween(
+      BetweenFactor2D(i, i + 1, noisy, informationFromSigmas(0.05, 0.03)));
+  }
+  return g;
+}
+
+}  // namespace
+
+TEST(PoseGraph, ComposeAndRelativeAreInverses)
+{
+  const Pose2D a(1.5, -2.0, 0.7), b(3.1, 4.4, -1.2);
+  const Pose2D back = composePose(a, relativePose(a, b));
+  EXPECT_NEAR(back.x, b.x, 1e-9);
+  EXPECT_NEAR(back.y, b.y, 1e-9);
+  EXPECT_NEAR(angleDiff(back.theta, b.theta), 0.0, 1e-9);
+
+  const Pose2D self = relativePose(a, a);
+  EXPECT_NEAR(self.x, 0.0, 1e-9);
+  EXPECT_NEAR(self.y, 0.0, 1e-9);
+  EXPECT_NEAR(self.theta, 0.0, 1e-9);
+}
+
+TEST(PoseGraph, InvertPoseIsATrueInverse)
+{
+  const Pose2D a(2.0, -1.0, 0.9);
+  const Pose2D id = composePose(a, invertPose(a));
+  EXPECT_NEAR(id.x, 0.0, 1e-9);
+  EXPECT_NEAR(id.y, 0.0, 1e-9);
+  EXPECT_NEAR(id.theta, 0.0, 1e-9);
+}
+
+TEST(PoseGraph, PerfectOdometryChainHasZeroError)
+{
+  PoseGraph2D g;
+  Pose2D p(0, 0, 0);
+  g.addNode(p);
+  for (int i = 1; i < 10; ++i) {
+    const Pose2D step(0.5, 0.0, 0.1);
+    p = composePose(p, step);
+    g.addNode(p);
+    g.addBetween(
+      BetweenFactor2D(i - 1, i, step, informationFromSigmas(0.05, 0.02)));
+  }
+  EXPECT_LT(g.totalError(), 1e-9);
+  const auto r = g.optimize();
+  EXPECT_LT(r.final_error, 1e-6);
+}
+
+TEST(PoseGraph, SingleLoopClosureEliminatesEndpointDrift)
+{
+  const int N = 40;
+  const auto truth = squareLoopTruth(N);
+  PoseGraph2D g = noisyChain(truth, 7);
+
+  auto endpoint = [&]() {
+      return std::hypot(g.node(N).x - truth[N].x, g.node(N).y - truth[N].y);
+    };
+  const double end_before = endpoint();
+  const double max_before = maxError(g, truth);
+  ASSERT_GT(end_before, 0.1) << "the test needs meaningful accumulated drift";
+
+  g.addBetween(
+    BetweenFactor2D(
+      0, N, relativePose(truth[0], truth[N]),
+      informationFromSigmas(0.03, 0.02), true));
+  g.addPrior(PriorFactor2D(0, truth[0], informationFromSigmas(0.01, 0.01)));
+
+  const auto r = g.optimize();
+  EXPECT_TRUE(r.converged);
+  EXPECT_LT(r.final_error, r.initial_error);
+  EXPECT_EQ(g.loopClosureCount(), 1u);
+  EXPECT_LT(endpoint(), 0.02) << "loop closure must pin the revisited pose";
+  EXPECT_LT(maxError(g, truth), max_before);
+  // Note: a single closure redistributes error around the loop, so the *mean*
+  // absolute error need not fall. Consistency is what is asserted here.
+}
+
+TEST(PoseGraph, RepeatedVisitsCollapseAccumulatedDrift)
+{
+  // The realistic case: the robot covers the same area twice and recognises
+  // where it has been. This is what a pose graph is actually for.
+  const int L = 40, N = L * 2;
+  const auto truth = squareLoopTruth(N);
+  PoseGraph2D g = noisyChain(truth, 11);
+
+  const double avg_before = avgError(g, truth);
+  const double max_before = maxError(g, truth);
+
+  for (int k = 0; k <= L; k += 5) {
+    g.addBetween(
+      BetweenFactor2D(
+        k, k + L, relativePose(truth[k], truth[k + L]),
+        informationFromSigmas(0.03, 0.02), true));
+  }
+  g.addPrior(PriorFactor2D(0, truth[0], informationFromSigmas(0.01, 0.01)));
+
+  const auto r = g.optimize();
+  EXPECT_TRUE(r.converged);
+  EXPECT_GT(g.loopClosureCount(), 5u);
+  EXPECT_LT(avgError(g, truth), avg_before * 0.25)
+    << "before=" << avg_before << " after=" << avgError(g, truth);
+  EXPECT_LT(maxError(g, truth), max_before * 0.25);
+}
+
+TEST(PoseGraph, RobustKernelResistsOneBadLoopClosure)
+{
+  PoseGraph2D g;
+  Pose2D p(0, 0, 0);
+  g.addNode(p);
+  for (int i = 1; i <= 20; ++i) {
+    const Pose2D s(0.5, 0.0, 0.0);
+    p = composePose(p, s);
+    g.addNode(p);
+    g.addBetween(
+      BetweenFactor2D(i - 1, i, s, informationFromSigmas(0.02, 0.01)));
+  }
+  g.addPrior(PriorFactor2D(0, Pose2D(0, 0, 0), informationFromSigmas(0.01, 0.01)));
+  // A false positive claiming node 20 is back at the start.
+  g.addBetween(
+    BetweenFactor2D(
+      0, 20, Pose2D(0.2, 0.0, 0.0), informationFromSigmas(0.1, 0.1), true));
+  g.optimize();
+  EXPECT_GT(g.node(20).x, 6.0)
+    << "a single bad closure must not collapse the trajectory; x="
+    << g.node(20).x;
+}
+
+TEST(PoseGraph, GnssPriorConstrainsPositionButNotHeading)
+{
+  PoseGraph2D g;
+  g.addNode(Pose2D(0, 0, 0));
+  g.addNode(Pose2D(1.0, 0.0, 0.8));
+  g.addBetween(
+    BetweenFactor2D(0, 1, Pose2D(1.0, 0.0, 0.8), informationFromSigmas(0.5, 0.5)));
+  // Position-only prior pulling node 1 sideways; heading must be untouched.
+  g.addPrior(
+    PriorFactor2D(
+      1, Pose2D(1.0, 1.0, -3.0), informationFromSigmas(0.02, 0.02), true));
+  g.optimize();
+  EXPECT_GT(g.node(1).y, 0.3) << "position prior should pull y upward";
+  EXPECT_NEAR(g.node(1).theta, 0.8, 0.35)
+    << "heading must not be dragged toward the prior's theta";
+}
+
+TEST(KeyframeSelector, TriggersOnDistanceAndAngle)
+{
+  KeyframeSelector ks;
+  EXPECT_TRUE(ks.shouldAddKeyframe(Pose2D(0, 0, 0), true));
+  ks.accept(Pose2D(0, 0, 0));
+  EXPECT_FALSE(ks.shouldAddKeyframe(Pose2D(0.2, 0, 0), false));
+  EXPECT_TRUE(ks.shouldAddKeyframe(Pose2D(1.0, 0, 0), false));
+  EXPECT_TRUE(ks.shouldAddKeyframe(Pose2D(0.1, 0, 0.6), false));
+}
+
+TEST(KeyframeSelector, FindsSpatiallyNearButTemporallyDistantFrames)
+{
+  KeyframeSelector::Config cfg;
+  cfg.min_node_gap = 5;
+  cfg.loop_search_radius = 1.0;
+  KeyframeSelector ks(cfg);
+
+  std::vector<Keyframe> kfs;
+  for (int i = 0; i < 20; ++i) {
+    Keyframe k;
+    k.node_id = static_cast<size_t>(i);
+    k.pose = Pose2D(i * 0.5, 0, 0);
+    kfs.push_back(k);
+  }
+  const auto cands = ks.findCandidates(kfs, Pose2D(0.5, 0, 0));
+  ASSERT_FALSE(cands.empty());
+  EXPECT_EQ(cands[0], 1u);
+  for (size_t c : cands) {
+    EXPECT_LE(c, kfs.size() - cfg.min_node_gap);
+  }
+}
+
+TEST(KeyframeSelector, RefusesClosuresWithTooFewFrames)
+{
+  KeyframeSelector::Config cfg;
+  cfg.min_node_gap = 12;
+  KeyframeSelector ks(cfg);
+  std::vector<Keyframe> kfs(5);
+  EXPECT_TRUE(ks.findCandidates(kfs, Pose2D(0, 0, 0)).empty());
 }

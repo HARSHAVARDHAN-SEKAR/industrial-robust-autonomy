@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ira_slam</name>
+  <version>1.0.0</version>
+  <description>
+    Pose-graph SLAM back end. Keyframes, odometry between-factors, scan-match
+    loop closures and GNSS position priors, optimised with GTSAM iSAM2 when
+    GTSAM is available and with the built-in sparse Gauss-Newton optimiser
+    otherwise.
+  </description>
+  <maintainer email="harshavardhan.sekar@example.com">Harshavardhan Sekar</maintainer>
+  <license>Apache-2.0</license>
+  <url type="repository">https://github.com/HARSHAVARDHAN-SEKAR/industrial-robust-autonomy</url>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>ira_core</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+
+  <!-- Optional: GTSAM enables the iSAM2 back end. The package builds and runs
+       without it using the built-in optimiser, so this is not a hard depend. -->
+  <build_depend>libgtsam-dev</build_depend>
+  <exec_depend>libgtsam-dev</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

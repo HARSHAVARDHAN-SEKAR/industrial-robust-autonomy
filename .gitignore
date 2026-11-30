@@ -23,3 +23,6 @@ results/*
 # Media placeholders (add your recordings here, they are usually too large for git)
 docs/videos/*.mp4
 docs/videos/*.webm
+
+# Generated maps from the SDF rasteriser
+*.pgm

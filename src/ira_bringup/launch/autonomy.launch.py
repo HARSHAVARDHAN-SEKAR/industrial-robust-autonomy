@@ -32,6 +32,7 @@ def generate_launch_description():
     profile = LaunchConfiguration('profile')
     mode = LaunchConfiguration('mode')
     use_rviz = LaunchConfiguration('rviz')
+    sim = LaunchConfiguration('sim')
     record = LaunchConfiguration('record_metrics')
     results_dir = LaunchConfiguration('results_dir')
     run_label = LaunchConfiguration('run_label')
@@ -61,6 +62,10 @@ def generate_launch_description():
     adaptive = PythonExpression(["'", mode, "' == 'adaptive'"])
 
     is_agriculture = PythonExpression(["'", profile, "' == 'agriculture'"])
+    # An external simulator (Gazebo, CARLA) brings its own sensor source
+    # and its own robot_state_publisher, so both are skipped there.
+    use_builtin_sim = PythonExpression(["'", sim, "' == 'builtin'"])
+    use_slam = LaunchConfiguration('slam')
 
     ablation = {
         'use_health': ParameterValue(adaptive, value_type=bool),
@@ -69,6 +74,7 @@ def generate_launch_description():
         'use_slip_adaptation': ParameterValue(adaptive, value_type=bool),
         'auto_relocalize': ParameterValue(adaptive, value_type=bool),
         'enforce_health': ParameterValue(adaptive, value_type=bool),
+        'use_loop_closure': ParameterValue(adaptive, value_type=bool),
     }
 
     return LaunchDescription([
@@ -80,6 +86,16 @@ def generate_launch_description():
             'mode', default_value='adaptive',
             choices=['adaptive', 'baseline'],
             description='adaptive = full system, baseline = ablated comparison.'),
+        DeclareLaunchArgument(
+            'sim', default_value='builtin',
+            choices=['builtin', 'gazebo', 'carla', 'none'],
+            description=(
+                'Which simulator feeds the stack. builtin = ira_sim; '
+                'gazebo/carla = an external bridge supplies the sensor topics; '
+                'none = real hardware or a bag.')),
+        DeclareLaunchArgument(
+            'slam', default_value='true',
+            description='Run the pose-graph SLAM back end (ira_slam).'),
         DeclareLaunchArgument(
             'rviz', default_value='false',
             description='Start RViz (needs a display / X forwarding).'),
@@ -98,6 +114,7 @@ def generate_launch_description():
             Node(
                 package='ira_sim', executable='world_sim_node', name='world_sim',
                 output='screen', parameters=[params_file],
+                condition=IfCondition(use_builtin_sim),
             ),
 
             # ------------------------------------------------------ robot TF
@@ -105,6 +122,7 @@ def generate_launch_description():
                 package='robot_state_publisher', executable='robot_state_publisher',
                 name='robot_state_publisher', output='screen',
                 parameters=[{'robot_description': robot_description}],
+                condition=IfCondition(use_builtin_sim),
             ),
 
             # ------------------------------------------------------- mapping
@@ -130,6 +148,20 @@ def generate_launch_description():
                 package='ira_localization', executable='localization_health_node',
                 name='localization_health', output='screen',
                 parameters=[params_file],
+            ),
+
+            # ----------------------------------------------- SLAM back end
+            # Pose graph: GTSAM iSAM2 when GTSAM was found at build time,
+            # the built-in Gauss-Newton optimiser otherwise. Off in baseline
+            # mode, so the benchmark measures what it is worth.
+            Node(
+                package='ira_slam', executable='pose_graph_node',
+                name='pose_graph', output='screen',
+                parameters=[
+                    params_file,
+                    {'use_loop_closure': ablation['use_loop_closure']},
+                ],
+                condition=IfCondition(use_slam),
             ),
 
             # ------------------------------------------------------ planning

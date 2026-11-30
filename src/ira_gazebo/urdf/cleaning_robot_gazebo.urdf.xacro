@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- Profile A for gz-sim: the shared cleaning-robot description plus Gazebo
+     sensors and the differential-drive plugin. The kinematics are NOT
+     duplicated here; they come from ira_description. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ira_cleaning_robot">
+
+  <xacro:include filename="$(find ira_description)/urdf/cleaning_robot.urdf.xacro"/>
+  <xacro:include filename="$(find ira_gazebo)/urdf/gazebo_sensors.xacro"/>
+
+  <xacro:gz_lidar_2d link="base_scan" samples="360" range_max="12.0" noise="0.015"/>
+  <xacro:gz_imu link="imu_link" noise="0.004"/>
+  <xacro:gz_depth_camera link="camera_link"/>
+  <xacro:gz_diff_drive wheel_separation="0.50" wheel_radius="0.10"
+                       max_linear="0.6" max_angular="1.2"/>
+  <xacro:gz_odometry_truth/>
+
+</robot>

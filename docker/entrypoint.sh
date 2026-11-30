@@ -11,16 +11,35 @@ else
   BUILT="no"
 fi
 
+# Report what the optional back ends actually are in THIS container, rather
+# than what the docs hope they are.
+if ls /usr/local/lib/libgtsam.so* >/dev/null 2>&1 || \
+   ls /usr/lib/*/libgtsam.so*     >/dev/null 2>&1; then
+  GTSAM="yes (iSAM2 back end)"
+else
+  GTSAM="no (built-in Gauss-Newton optimiser)"
+fi
+command -v gz >/dev/null 2>&1 && GAZEBO="yes" || GAZEBO="no"
+python3 -c "import carla" >/dev/null 2>&1 && CARLA="client installed" || CARLA="client not installed"
+
 if [ -t 1 ]; then
 cat <<BANNER
 
   Industrial Robust SLAM & Coverage Autonomy Platform
   ROS 2 ${ROS_DISTRO}   workspace: /ws   overlay built: ${BUILT}
 
+  GTSAM:  ${GTSAM}
+  Gazebo: ${GAZEBO}
+  CARLA:  ${CARLA}
+
   1) build      colcon build --symlink-install
   2) source     source install/setup.bash
   3) launch     ros2 launch ira_bringup cleaning_demo.launch.py
                 ros2 launch ira_bringup agriculture_demo.launch.py
+
+  gazebo        ros2 launch ira_gazebo gazebo.launch.py profile:=cleaning
+                ros2 launch ira_gazebo gazebo.launch.py profile:=agriculture
+  carla         ros2 launch ira_carla carla.launch.py weather:=storm_rolls_in
 
   faults        ros2 run ira_benchmark fault_injector lidar_dropout on
                 ros2 run ira_benchmark fault_injector --scenario kidnapped

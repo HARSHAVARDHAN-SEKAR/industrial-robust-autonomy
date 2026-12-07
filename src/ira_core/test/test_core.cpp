@@ -472,6 +472,14 @@ TEST(CoveragePlanner, TurnAroundsLetTheRobotRoundLaneEnds)
   planner.plan(map);
   ASSERT_GT(planner.laneCount(), 4);
 
+  // Arc waypoints must actually be inserted -- more turn waypoints than lanes.
+  // When the arc was silently discarded at every wall there was exactly one
+  // turn waypoint per lane (the lane end) and the robot pivoted and stalled.
+  int turn_wp = 0;
+  for (const auto & wp : planner.waypoints()) {if (wp.is_turn) {++turn_wp;}}
+  EXPECT_GT(turn_wp, planner.laneCount())
+    << "no turn-around arcs were inserted; the robot will pivot at lane ends";
+
   // Every turn/arc waypoint the planner emitted must be drivable.
   const GridMap inflated = map.inflated(0.67);
   for (const auto & wp : planner.waypoints()) {

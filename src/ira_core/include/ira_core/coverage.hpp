@@ -68,6 +68,13 @@ struct CoverageConfig
   /// robot_radius".
   double planning_clearance{0.0};
   double lane_overlap{0.10};    ///< fraction of tool width overlapped between lanes
+  /// Distance each sweep lane stops short of a wall at its ends. A U-turn
+  /// against a wall has no room for a turn-around arc, so the robot can only
+  /// pivot -- and pure pursuit limit-cycles on that pivot and never leaves the
+  /// corner. Ending the lane a turn-radius short leaves room for a smooth arc.
+  /// The thin edge strip this leaves uncovered is what a wall-follow pass is
+  /// for. 0 keeps lanes running fully to the wall (the old behaviour).
+  double turn_margin{0.35};
   double waypoint_spacing{0.35};///< sampling along a lane [m]
   double min_lane_length{0.6};  ///< discard slivers shorter than this [m]
 };
@@ -145,6 +152,15 @@ public:
         double a = seg.first, b = seg.second;
         if (!left_to_right) {std::swap(a, b);}
         const double dir = (b >= a) ? 1.0 : -1.0;
+
+        // Pull the lane ends in by turn_margin so a turn-around arc has room at
+        // the wall. Skip the trim if it would leave too little lane to sweep.
+        if (cfg_.turn_margin > 0.0 &&
+          std::fabs(b - a) > 2.0 * cfg_.turn_margin + cfg_.waypoint_spacing)
+        {
+          a += dir * cfg_.turn_margin;
+          b -= dir * cfg_.turn_margin;
+        }
         const double len = std::fabs(b - a);
         const int n = std::max(1, static_cast<int>(len / cfg_.waypoint_spacing));
 

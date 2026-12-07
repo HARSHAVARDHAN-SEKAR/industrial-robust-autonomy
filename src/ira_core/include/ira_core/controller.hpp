@@ -159,11 +159,14 @@ public:
     // --- Pick the lookahead point -----------------------------------------
     size_t target = path_index;
     for (size_t i = path_index; i < path.size(); ++i) {
-      if (dist(pose.x, pose.y, path[i].x, path[i].y) >= cfg_.lookahead) {
-        target = i;
-        break;
-      }
       target = i;
+      // Never let the steering target jump past a turn. With a full lookahead
+      // the target lands on the far side of a lane-end U-turn, so pure pursuit
+      // aims straight across it, collapses the arc into an in-place pivot, and
+      // limit-cycles there forever. Capping the target at the first turn
+      // waypoint ahead makes the robot hug the corner and follow the arc round.
+      if (i > path_index && path[i].is_turn) {break;}
+      if (dist(pose.x, pose.y, path[i].x, path[i].y) >= cfg_.lookahead) {break;}
     }
     dbg.target_index = target;
 

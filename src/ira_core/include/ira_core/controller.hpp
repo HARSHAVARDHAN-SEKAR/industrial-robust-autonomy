@@ -115,10 +115,39 @@ public:
     }
 
     // --- Advance along the path -------------------------------------------
-    while (path_index + 1 < path.size() &&
-      dist(pose.x, pose.y, path[path_index].x, path[path_index].y) < cfg_.goal_tolerance)
-    {
-      ++path_index;
+    // Advance the index past every waypoint the robot is level with or beyond.
+    //
+    // Proximity alone is not sufficient and was the cause of a hard stall. The
+    // robot steers at a lookahead point (0.55 m) that sits one or two
+    // waypoints beyond path_index (spacing 0.35 m), so it cuts the corner and
+    // passes path[path_index] at a lateral offset that readily exceeds
+    // goal_tolerance (0.22 m) -- more so when it is pushed off-line avoiding a
+    // person. It then never comes within tolerance of that waypoint, the index
+    // sticks, the lookahead search keeps starting from the stale waypoint, and
+    // the robot orbits it indefinitely while still reporting valid commands
+    // and no blockage. Projecting onto the segment makes progress monotone:
+    // once the robot is past a waypoint it stays past it, however wide it went.
+    while (path_index + 1 < path.size()) {
+      if (dist(pose.x, pose.y, path[path_index].x, path[path_index].y) <
+        cfg_.goal_tolerance)
+      {
+        ++path_index;
+        continue;
+      }
+      const double sx = path[path_index + 1].x - path[path_index].x;
+      const double sy = path[path_index + 1].y - path[path_index].y;
+      const double seg2 = sx * sx + sy * sy;
+      if (seg2 > 1e-9) {
+        // Normalised position of the robot along this segment; >= 1 means it
+        // is level with or past the far end.
+        const double t =
+          ((pose.x - path[path_index].x) * sx + (pose.y - path[path_index].y) * sy) / seg2;
+        if (t >= 1.0) {
+          ++path_index;
+          continue;
+        }
+      }
+      break;
     }
     if (path_index + 1 >= path.size() &&
       dist(pose.x, pose.y, path.back().x, path.back().y) < cfg_.goal_tolerance)

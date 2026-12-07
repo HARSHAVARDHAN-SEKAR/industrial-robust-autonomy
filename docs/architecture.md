@@ -225,6 +225,32 @@ The lesson generalises: a speed-scaling safety layer and a path-choosing
 planner must be tuned against each other, because a robot that is slowed but
 not redirected makes no progress and raises no alarm.
 
+### Path progress is measured by projection, not proximity
+
+Fixing the thresholds above exposed a second stall underneath, with the same
+signature: valid commands, no blockage reported, and a robot that circled its
+start corner.
+
+`PurePursuitController` advanced `path_index` only while the robot was within
+`goal_tolerance` (0.22 m) of `path[path_index]`. But it steers at a lookahead
+point 0.55 m away, which with 0.35 m waypoint spacing sits one or two
+waypoints further on. The robot therefore cuts every corner and passes the
+waypoint it is indexed on at a lateral offset that readily exceeds 0.22 m --
+more so when the safety layer or an avoidance manoeuvre pushes it off-line. It
+never "reaches" that waypoint, the index sticks, the lookahead search keeps
+starting from the stale index, and the robot orbits.
+
+Progress is now monotone: the index advances when the robot is within
+tolerance **or** when its projection onto the current segment passes the far
+end. Once past a waypoint it stays past it, however wide it went.
+
+This is worth stating as a rule, because the proximity form is the one most
+pure-pursuit write-ups show: **a lookahead controller must not gate progress on
+reaching the point it is not steering at.** The two distances are independent,
+and when the lookahead exceeds the spacing they are guaranteed to disagree.
+Regression test: `Controller.IndexAdvancesPastAWaypointPassedWide`, which
+reports `index stuck at 0` against the old logic.
+
 ## Known limitations
 
 - The scan matcher is a brute-force correlative search, coarse-to-fine. It is

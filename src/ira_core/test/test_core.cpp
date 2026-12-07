@@ -377,6 +377,47 @@ TEST(CoveragePlanner, BlockedLaneIsSkippedAndRetryable)
   EXPECT_FALSE(planner.isLaneBlocked(1));
 }
 
+TEST(Controller, IndexAdvancesPastAWaypointPassedWide)
+{
+  // The stall that made the robot orbit its start corner: steering at a
+  // lookahead point one or two waypoints ahead makes the robot cut corners, so
+  // it passes path[path_index] wider than goal_tolerance and the index used to
+  // stick there forever. Progress must be monotone regardless of how wide the
+  // robot goes.
+  ControllerConfig cfg;
+  cfg.goal_tolerance = 0.22;
+  PurePursuitController ctrl(cfg);
+
+  std::vector<Waypoint> path;
+  for (int i = 0; i < 12; ++i) {
+    Waypoint wp;
+    wp.x = 0.35 * static_cast<double>(i);
+    wp.y = 0.0;
+    path.push_back(wp);
+  }
+
+  ObstacleField empty;
+  ControlDebug dbg;
+  size_t idx = 0;
+
+  // Drive along the path but offset 0.30 m laterally -- wider than
+  // goal_tolerance, so no waypoint is ever "reached" by proximity.
+  for (int i = 0; i < 10; ++i) {
+    Pose2D pose(0.35 * static_cast<double>(i), 0.30, 0.0);
+    ctrl.computeCommand(pose, path, idx, empty, 1.0, dbg);
+  }
+
+  EXPECT_GT(idx, 5u)
+    << "index stuck at " << idx << " after passing 10 waypoints offset 0.30 m: "
+    << "the robot would orbit this waypoint indefinitely";
+
+  // And it must never run backwards.
+  const size_t before = idx;
+  Pose2D pose(0.35 * 9.0, 0.30, 0.0);
+  ctrl.computeCommand(pose, path, idx, empty, 1.0, dbg);
+  EXPECT_GE(idx, before) << "path index must be monotone";
+}
+
 TEST(CoveragePlanner, OverlapIsRateIndependent)
 {
   // A stalled robot re-marks the same disc every cycle. Counting each re-mark

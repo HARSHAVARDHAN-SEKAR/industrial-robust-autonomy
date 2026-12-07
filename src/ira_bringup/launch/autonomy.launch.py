@@ -109,12 +109,23 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'run_label', default_value='',
             description='Optional label for the metrics output files.'),
+        DeclareLaunchArgument(
+            'num_people', default_value='-1',
+            description=(
+                'Override the wandering-people count from the profile. '
+                '0 for a clean coverage run, a higher number to stress the '
+                'dynamic-obstacle and recovery behaviour. -1 keeps the profile '
+                'default.')),
 
         GroupAction([
             # ---------------------------------------------------- simulation
             Node(
                 package='ira_sim', executable='world_sim_node', name='world_sim',
-                output='screen', parameters=[params_file],
+                output='screen',
+                parameters=[
+                    params_file,
+                    {'num_people_override': LaunchConfiguration('num_people')},
+                ],
                 condition=IfCondition(use_builtin_sim),
             ),
 

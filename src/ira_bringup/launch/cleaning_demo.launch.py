@@ -23,6 +23,9 @@ def generate_launch_description():
                               description='Record benchmark metrics.'),
         DeclareLaunchArgument('run_label', default_value='cleaning',
                               description='Label used in the metrics filenames.'),
+        DeclareLaunchArgument('num_people', default_value='-1',
+                              description='People to wander the floor; 0 for a '
+                                          'clean coverage run. -1 = profile default.'),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -36,6 +39,7 @@ def generate_launch_description():
                 'rviz': LaunchConfiguration('rviz'),
                 'record_metrics': LaunchConfiguration('record_metrics'),
                 'run_label': LaunchConfiguration('run_label'),
+                'num_people': LaunchConfiguration('num_people'),
             }.items(),
         ),
     ])

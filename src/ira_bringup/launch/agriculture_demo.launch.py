@@ -21,6 +21,9 @@ def generate_launch_description():
                               description='Start RViz.'),
         DeclareLaunchArgument('record_metrics', default_value='true',
                               description='Record benchmark metrics.'),
+        DeclareLaunchArgument('num_people', default_value='-1',
+                              description='People/obstacles to wander the field; '
+                                          '0 for a clean run. -1 = profile default.'),
         DeclareLaunchArgument('run_label', default_value='agriculture',
                               description='Label used in the metrics filenames.'),
 
@@ -36,6 +39,7 @@ def generate_launch_description():
                 'rviz': LaunchConfiguration('rviz'),
                 'record_metrics': LaunchConfiguration('record_metrics'),
                 'run_label': LaunchConfiguration('run_label'),
+                'num_people': LaunchConfiguration('num_people'),
             }.items(),
         ),
     ])

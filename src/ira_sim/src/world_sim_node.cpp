@@ -91,6 +91,12 @@ public:
     imu_noise_ = declare_parameter<double>("imu_noise", 0.004);
     gnss_noise_ = declare_parameter<double>("gnss_noise", 0.03);
     n_people_ = declare_parameter<int>("num_people", 4);
+    // A launch-time override so the number of wandering people can be set from
+    // the command line without editing the profile YAML -- num_people:=0 for a
+    // clean coverage run, num_people:=6 to stress the dynamic-obstacle and
+    // recovery behaviour. A negative value means "keep the profile default".
+    const int people_override = declare_parameter<int>("num_people_override", -1);
+    if (people_override >= 0) {n_people_ = people_override;}
     start_x_ = declare_parameter<double>("start_x", 2.0);
     start_y_ = declare_parameter<double>("start_y", 2.0);
     start_theta_ = declare_parameter<double>("start_theta", 0.0);

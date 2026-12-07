@@ -10,6 +10,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
+#include <queue>
 #include <utility>
 #include <vector>
 
@@ -82,6 +85,18 @@ struct CoverageConfig
   bool vertical_lanes{false};
   double waypoint_spacing{0.35};///< sampling along a lane [m]
   double min_lane_length{0.6};  ///< discard slivers shorter than this [m]
+  /// Route between lanes that are not in a straight free line of each other
+  /// (a lane chopped by a shelf leaves its next piece on the far side) with an
+  /// A* path through the free space, so the whole coverage path is drivable by
+  /// the local planner. Without it the robot drives straight at the shelf,
+  /// stalls, and the mission skips the lane. 0 disables (old behaviour).
+  bool route_between_lanes{true};
+  /// Extra clearance (beyond the planning clearance) that inter-lane A* routes
+  /// are planned with, so a transit path runs down the middle of a corridor
+  /// instead of scraping the inflated boundary where the local planner has no
+  /// tracking margin and stalls. Falls back to the base clearance in passages
+  /// too tight for the margin.
+  double route_clearance_margin{0.22};
 };
 
 /// Generates a boustrophedon path over the free space of `map`.
@@ -146,6 +161,12 @@ public:
     // Coverage accounting is always in the real frame.
     map_ = map;
     inflated_ = map.inflated(clr);
+    route_inflated_ = map.inflated(clr + std::max(0.0, cfg_.route_clearance_margin));
+
+    // Stitch the lanes together with A* routes through free space wherever two
+    // consecutive waypoints are not in a straight free line of each other.
+    if (cfg_.route_between_lanes) {stitchTransitions();}
+
     covered_.assign(map_.data().size(), 0);
     stats_ = CoverageStats{};
     for (size_t i = 0; i < map_.data().size(); ++i) {
@@ -271,6 +292,172 @@ public:
     for (const auto & wp : arc) {waypoints_.push_back(wp);}
   }
 
+  /// True if the straight segment (ax,ay)->(bx,by) stays on free cells of `g`.
+  static bool straightFreeOn(const GridMap & g,
+    double ax, double ay, double bx, double by)
+  {
+    const double step = g.resolution() * 0.5;
+    const double d = std::hypot(bx - ax, by - ay);
+    const int n = std::max(1, static_cast<int>(d / step));
+    for (int i = 0; i <= n; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(n);
+      if (!g.isFree(ax + (bx - ax) * t, ay + (by - ay) * t)) {return false;}
+    }
+    return true;
+  }
+
+  /// True if the robot could drive (ax,ay)->(bx,by) in a straight line at the
+  /// base planning clearance.
+  bool straightFree(double ax, double ay, double bx, double by) const
+  {
+    return straightFreeOn(inflated_, ax, ay, bx, by);
+  }
+
+  /// 8-connected A* over the free cells of the inflated map. Fills `out` with
+  /// the world-frame corner points of a drivable path from (ax,ay) to (bx,by),
+  /// endpoints excluded, string-pulled so only direction changes remain.
+  /// Returns false if no free path exists.
+  bool routeFreeOn(const GridMap & g, double ax, double ay, double bx, double by,
+    std::vector<std::pair<double, double>> & out) const
+  {
+    out.clear();
+    int sx = 0, sy = 0, gx = 0, gy = 0;
+    if (!g.worldToMap(ax, ay, sx, sy)) {return false;}
+    if (!g.worldToMap(bx, by, gx, gy)) {return false;}
+    const int W = g.width(), H = g.height();
+    const auto freeAt = [&](int x, int y) {
+      return g.inBounds(x, y) &&
+             g.data()[g.index(x, y)] == CELL_FREE;
+    };
+    if (!freeAt(sx, sy) || !freeAt(gx, gy)) {return false;}
+
+    const size_t N = static_cast<size_t>(W) * static_cast<size_t>(H);
+    const float INF = std::numeric_limits<float>::infinity();
+    std::vector<float> gscore(N, INF);
+    std::vector<int> came(N, -1);
+    const auto id = [&](int x, int y) {return static_cast<size_t>(y) * W + x;};
+    const auto h = [&](int x, int y) {
+      return static_cast<float>(std::hypot(gx - x, gy - y));
+    };
+    using Node = std::pair<float, int>;   // (f, cell id)
+    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+    gscore[id(sx, sy)] = 0.0f;
+    open.push({h(sx, sy), static_cast<int>(id(sx, sy))});
+    const int goal = static_cast<int>(id(gx, gy));
+    const int dxs[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+    const int dys[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+
+    bool found = false;
+    while (!open.empty()) {
+      const int cur = open.top().second;
+      open.pop();
+      if (cur == goal) {found = true; break;}
+      const int cx = cur % W, cy = cur / W;
+      for (int k = 0; k < 8; ++k) {
+        const int nx = cx + dxs[k], ny = cy + dys[k];
+        if (!freeAt(nx, ny)) {continue;}
+        // A diagonal move must not cut an obstacle corner: both orthogonal
+        // cells it passes between have to be free, or the straight line later
+        // clips the corner and the robot drives into it.
+        if (k >= 4 && (!freeAt(cx + dxs[k], cy) || !freeAt(cx, cy + dys[k]))) {continue;}
+        const float step = (k < 4) ? 1.0f : 1.41421356f;
+        const float ng = gscore[cur] + step;
+        const size_t nid = id(nx, ny);
+        if (ng < gscore[nid]) {
+          gscore[nid] = ng;
+          came[nid] = cur;
+          open.push({ng + h(nx, ny), static_cast<int>(nid)});
+        }
+      }
+    }
+    if (!found) {return false;}
+
+    // Reconstruct, then string-pull: keep a corner only where the straight line
+    // from the last kept point would leave free space.
+    std::vector<std::pair<int, int>> cells;
+    for (int c = goal; c != -1; c = came[c]) {cells.emplace_back(c % W, c / W);}
+    std::reverse(cells.begin(), cells.end());
+
+    // Interior points in world coordinates (endpoints handled by the caller).
+    std::vector<std::pair<double, double>> pts;
+    for (size_t i = 1; i + 1 < cells.size(); ++i) {
+      double wx = 0.0, wy = 0.0;
+      g.mapToWorld(cells[i].first, cells[i].second, wx, wy);
+      pts.emplace_back(wx, wy);
+    }
+
+    // Greedy line-of-sight simplification: from the current anchor, keep the
+    // farthest point still reachable in a straight free line, pin it, repeat.
+    // This guarantees every kept segment (start->first, corner->corner,
+    // last->goal) is straight-free, so the whole route is drivable.
+    double ancx = ax, ancy = ay;
+    size_t i = 0;
+    while (i < pts.size()) {
+      size_t j = i;
+      while (j + 1 < pts.size() &&
+        straightFreeOn(g, ancx, ancy, pts[j + 1].first, pts[j + 1].second))
+      {
+        ++j;
+      }
+      // If even pts[i] is not visible from the anchor (a corner right at the
+      // anchor), still pin it -- it is one cell away and keeps the chain whole.
+      out.push_back(pts[j]);
+      ancx = pts[j].first;
+      ancy = pts[j].second;
+      i = j + 1;
+    }
+    return true;
+  }
+
+  /// Route (ax,ay)->(bx,by), preferring a path with extra clearance (down the
+  /// middle of corridors) so the local planner has tracking margin; fall back
+  /// to the base clearance if the roomier map has no connected path (a passage
+  /// only wide enough at the base clearance).
+  bool routeFree(double ax, double ay, double bx, double by,
+    std::vector<std::pair<double, double>> & out) const
+  {
+    if (route_inflated_.width() == inflated_.width() &&
+      routeFreeOn(route_inflated_, ax, ay, bx, by, out))
+    {
+      return true;
+    }
+    return routeFreeOn(inflated_, ax, ay, bx, by, out);
+  }
+
+  /// Rebuild waypoints_, inserting an A* route wherever two consecutive
+  /// waypoints are not in a straight free line of each other. This makes the
+  /// entire coverage path drivable by a straight-line-following local planner:
+  /// a lane stranded on the far side of a shelf is now reached by driving
+  /// around it, instead of the robot stalling and the lane being skipped.
+  void stitchTransitions()
+  {
+    if (waypoints_.size() < 2) {return;}
+    std::vector<Waypoint> out;
+    out.reserve(waypoints_.size() * 2);
+    out.push_back(waypoints_.front());
+    for (size_t i = 1; i < waypoints_.size(); ++i) {
+      const Waypoint & prev = out.back();
+      const Waypoint & cur = waypoints_[i];
+      if (!straightFree(prev.x, prev.y, cur.x, cur.y)) {
+        std::vector<std::pair<double, double>> route;
+        if (routeFree(prev.x, prev.y, cur.x, cur.y, route)) {
+          for (const auto & p : route) {
+            Waypoint t;
+            t.x = p.first;
+            t.y = p.second;
+            t.lane = cur.lane;
+            t.is_turn = true;     // a routed corner: never let the lookahead cut it
+            out.push_back(t);
+          }
+        }
+        // If no route exists the jump is left as-is; the mission's lane-skip
+        // handles a genuinely unreachable lane.
+      }
+      out.push_back(cur);
+    }
+    waypoints_.swap(out);
+  }
+
   const std::vector<Waypoint> & waypoints() const {return waypoints_;}
   int laneCount() const {return lane_count_;}
   const CoverageStats & stats() const {return stats_;}
@@ -364,6 +551,7 @@ private:
   CoverageConfig cfg_;
   GridMap map_;
   GridMap inflated_;
+  GridMap route_inflated_;
   std::vector<Waypoint> waypoints_;
   std::vector<uint8_t> covered_;
   std::vector<int> blocked_lanes_;

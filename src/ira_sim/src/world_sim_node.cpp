@@ -199,12 +199,21 @@ private:
     for (double x = 5.0; x < world_width_ - 2.0; x += 6.0) {
       fillBox(truth_map_, x, 13.0, 0.4, 0.4);
     }
-    // Movable furniture: tables and boxes that the lifelong map must learn.
+    // Movable furniture: boxes that are NOT in the prior map, so the robot
+    // discovers them by LiDAR, the lifelong map learns them, and the local
+    // planner routes around them. Placement matters: a box must leave a
+    // drivable gap, or it walls off a whole coverage lane and the mission
+    // stalls on it. The first two used to sit at {6.0,1.2} and {12.0,1.5},
+    // directly across the bottom sweep lane against the south wall with no
+    // room below -- the robot blocked on the first one every run, before it
+    // had covered 5 % of the floor. They now sit mid-aisle (≈1.4 m clearance
+    // each side) so the robot meets them and goes around, which is the
+    // behaviour the demo is meant to show.
     movable_boxes_ = {
-      {6.0, 1.2, 1.0, 0.8},
-      {12.0, 1.5, 1.2, 0.6},
-      {17.0, 12.5, 0.8, 0.8},
-      {9.5, 13.0, 1.0, 0.6}
+      {9.0, 5.0, 0.5, 0.5},     // aisle between the x=7.7 and x=11 shelves
+      {16.5, 6.0, 0.5, 0.5},    // aisle between the x=15.7 and x=19 shelves
+      {17.0, 12.5, 0.8, 0.8},   // top open area
+      {9.5, 13.0, 1.0, 0.6}     // top open area
     };
     for (const auto & b : movable_boxes_) {fillBox(truth_map_, b[0], b[1], b[2], b[3]);}
 

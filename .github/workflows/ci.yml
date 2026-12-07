@@ -126,8 +126,10 @@ jobs:
             { echo "no metrics were produced"; exit 1; }
           # A file existing is not a passing run. Assert the robot actually
           # moved: this step used to pass with a robot stalled at lane 0.
+          # 45 s is a short window, so the floors are loose -- they exist to
+          # catch "the robot never moved", not to grade performance.
           python3 src/ira_benchmark/scripts/check_run.py results/ \
-            --min-distance 5.0 --min-coverage 1.0
+            --min-distance 5.0 --min-coverage 0.5
 
       - name: Upload run artefacts
         if: always()

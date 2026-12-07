@@ -453,6 +453,56 @@ TEST(CoveragePlanner, EveryLaneIsDrivableByTheLocalPlanner)
     << "would stall on them with no error reported";
 }
 
+TEST(CoveragePlanner, TurnAroundsLetTheRobotRoundLaneEnds)
+{
+  // Without a turn-around arc the next lane's start sits one lane_step up and
+  // 180 deg back, tighter than the robot's turning circle, so it pivots on the
+  // spot at every lane end and a sweep crawls. The planner now inserts a
+  // validated semicircular turn; the controller must round it and advance
+  // through several lanes rather than stalling at lane 0.
+  GridMap map(200, 160, 0.05, 0.0, 0.0);
+  for (int y = 0; y < 160; ++y) {for (int x = 0; x < 200; ++x) {map.set(x, y, CELL_FREE);}}
+  for (int x = 0; x < 200; ++x) {map.set(x, 0, CELL_OCCUPIED); map.set(x, 159, CELL_OCCUPIED);}
+  for (int y = 0; y < 160; ++y) {map.set(0, y, CELL_OCCUPIED); map.set(199, y, CELL_OCCUPIED);}
+
+  CoverageConfig cfg;
+  cfg.robot_radius = 0.32;
+  cfg.planning_clearance = 0.67;
+  CoveragePlanner planner(cfg);
+  planner.plan(map);
+  ASSERT_GT(planner.laneCount(), 4);
+
+  // Every turn/arc waypoint the planner emitted must be drivable.
+  const GridMap inflated = map.inflated(0.67);
+  for (const auto & wp : planner.waypoints()) {
+    if (!wp.is_turn) {continue;}
+    int cx = 0, cy = 0;
+    if (!inflated.worldToMap(wp.x, wp.y, cx, cy)) {continue;}
+    EXPECT_EQ(inflated.data()[inflated.index(cx, cy)], CELL_FREE)
+      << "a turn-around waypoint is inside an obstacle";
+  }
+
+  ControllerConfig cc;
+  cc.max_linear = 0.55; cc.max_angular = 1.1; cc.safety_margin = 0.35;
+  PurePursuitController ctrl(cc);
+  ObstacleField empty;
+  ControlDebug dbg;
+  size_t idx = 0;
+  const auto & wps = planner.waypoints();
+  Pose2D pose(wps[0].x, wps[0].y, 0.0);
+  const double dt = 1.0 / 15.0;
+  int max_lane = 0;
+  for (int s = 0; s < 240 * 15 && idx + 1 < wps.size(); ++s) {
+    const auto cmd = ctrl.computeCommand(pose, wps, idx, empty, 1.0, dbg);
+    pose.x += cmd.v * std::cos(pose.theta) * dt;
+    pose.y += cmd.v * std::sin(pose.theta) * dt;
+    pose.theta = normalizeAngle(pose.theta + cmd.omega * dt);
+    max_lane = std::max(max_lane, wps[idx].lane);
+  }
+  EXPECT_GE(max_lane, 3)
+    << "robot only reached lane " << max_lane << "; it is pivoting at lane ends";
+}
+
 TEST(CoveragePlanner, OverlapIsRateIndependent)
 {
   // A stalled robot re-marks the same disc every cycle. Counting each re-mark

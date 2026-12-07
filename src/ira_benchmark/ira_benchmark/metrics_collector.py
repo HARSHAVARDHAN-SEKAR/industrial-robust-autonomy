@@ -245,6 +245,13 @@ def main(args=None):
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
+    except RuntimeError as exc:
+        # rclpy can raise from spin during SIGINT teardown when a message is
+        # taken as the context is being destroyed ("Unable to convert call
+        # argument to Python object"). The run is over and metrics are flushed
+        # in `finally`, so this is a benign shutdown race, not a failure -- it
+        # should not leave the process with a non-zero exit code.
+        node.get_logger().debug(f'ignored shutdown-time spin error: {exc}')
     finally:
         node.flush()
         node.destroy_node()

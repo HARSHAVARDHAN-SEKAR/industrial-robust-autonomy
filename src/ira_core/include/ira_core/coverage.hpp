@@ -147,6 +147,16 @@ public:
         const double dir = (b >= a) ? 1.0 : -1.0;
         const double len = std::fabs(b - a);
         const int n = std::max(1, static_cast<int>(len / cfg_.waypoint_spacing));
+
+        // Smooth the lane-to-lane turn. Without this the next waypoint sits one
+        // lane_step (≈0.48 m) up and 180° back, but the robot's turning circle
+        // at speed is ≈0.5 m -- wider than the gap -- so it cannot arc the
+        // U-turn and has to stop and pivot on the spot at every lane end. That
+        // reads as "stuck turning" and makes a full sweep crawl. Inserting a
+        // semicircular turn-around that bulges in the robot's arrival heading
+        // lets it round each turn at speed, the way a real coverage robot does.
+        addTurnAround(a, y);
+
         for (int i = 0; i <= n; ++i) {
           Waypoint wp;
           wp.x = a + dir * (len * static_cast<double>(i) / static_cast<double>(n));
@@ -160,6 +170,48 @@ public:
       left_to_right = !left_to_right;
     }
     lane_count_ = lane_id;
+  }
+
+  /// Insert a semicircular turn-around connecting the current last waypoint to
+  /// the next lane's start (tx, ty). Only acts on a genuine lane change (a
+  /// mostly-vertical hop bigger than one spacing); a short horizontal step to
+  /// the next segment in the same row is left alone. Every arc point is checked
+  /// against the inflated map, and the whole arc is discarded if any point is
+  /// not drivable, so the planner never emits a turn the robot could not take.
+  void addTurnAround(double tx, double ty)
+  {
+    if (waypoints_.size() < 2) {return;}
+    const Waypoint prev = waypoints_.back();
+    const double dx = tx - prev.x, dy = ty - prev.y;
+    const double gap = std::hypot(dx, dy);
+    if (gap < cfg_.waypoint_spacing * 1.2) {return;}        // already adjacent
+    if (std::fabs(dy) < cfg_.waypoint_spacing) {return;}    // same-row segment hop
+
+    // Bulge in the robot's arrival heading (sign of its last x-step), which is
+    // the natural direction for the U-turn.
+    const Waypoint prev2 = waypoints_[waypoints_.size() - 2];
+    const double head = prev.x - prev2.x;
+    const double bulge = (head >= 0.0) ? 1.0 : -1.0;
+
+    const double cx = (prev.x + tx) * 0.5, cy = (prev.y + ty) * 0.5;
+    const double r = gap * 0.5;
+    const double a0 = std::atan2(prev.y - cy, prev.x - cx);
+
+    // Sweep 180° from prev to tx, going through the bulge side.
+    const int steps = std::max(4, static_cast<int>(M_PI * r / cfg_.waypoint_spacing));
+    std::vector<Waypoint> arc;
+    for (int k = 1; k < steps; ++k) {
+      const double t = static_cast<double>(k) / static_cast<double>(steps);
+      const double ang = a0 + bulge * M_PI * t;
+      Waypoint wp;
+      wp.x = cx + r * std::cos(ang);
+      wp.y = cy + r * std::sin(ang);
+      wp.lane = prev.lane;
+      wp.is_turn = true;
+      if (!inflated_.isFree(wp.x, wp.y)) {return;}          // unsafe arc: skip it
+      arc.push_back(wp);
+    }
+    for (const auto & wp : arc) {waypoints_.push_back(wp);}
   }
 
   const std::vector<Waypoint> & waypoints() const {return waypoints_;}

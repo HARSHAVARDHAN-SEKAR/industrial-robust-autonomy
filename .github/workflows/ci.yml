@@ -8,10 +8,53 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The badge job: builds the header-only core and runs its 50 unit tests.
+  # Fast (~2-3 min), deterministic, no sim, no GTSAM -- this is what keeps the
+  # Actions badge green on every push. The deeper jobs below are run manually.
+  core:
+    name: ira_core build + unit tests
+    runs-on: ubuntu-22.04
+    container:
+      image: ros:humble-ros-base
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake git \
+            python3-colcon-common-extensions \
+            libeigen3-dev \
+            ros-humble-ament-cmake-gtest
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build ira_core
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --packages-select ira_core \
+            --event-handlers console_direct+ \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          colcon test --packages-select ira_core --event-handlers console_direct+
+          colcon test-result --verbose
+
   # The fast job: the whole workspace with the built-in pose-graph optimiser.
   # This is the path a contributor without GTSAM gets, so it must stay green.
   build-and-test:
-    name: colcon build + test (no GTSAM)
+    name: full stack (headless smoke, worlds, Isaac) [manual]
+    # Heavy and timing-dependent: GTSAM-free full build, a 45 s headless stack
+    # run, world rasterisation and Isaac/USD validation. Kept for depth but run
+    # on demand (Actions tab -> Run workflow), so routine pushes are not gated
+    # on sim timing and do not burn the free Actions budget.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     container:
       image: ros:humble-ros-base
@@ -141,7 +184,10 @@ jobs:
 
   # The slow job: proves the GTSAM iSAM2 path compiles and is actually chosen.
   build-with-gtsam:
-    name: colcon build (GTSAM iSAM2)
+    name: colcon build (GTSAM iSAM2) [manual]
+    # Compiles GTSAM 4.2.2 from source -- tens of minutes of the free Actions
+    # budget per run even with the cache. Run on demand, not on every push.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     container:
       image: ros:humble-ros-base

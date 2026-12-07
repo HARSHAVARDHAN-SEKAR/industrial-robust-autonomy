@@ -578,6 +578,42 @@ TEST(CoveragePlanner, VerticalLanesRunDownAislesNotAcrossShelves)
   EXPECT_GT(vert.stats().covered_cells, 0u);
 }
 
+TEST(Controller, SkipsAWaypointStrandedBehindAnObstacle)
+{
+  // A boustrophedon lane chopped by a shelf leaves its next piece on the far
+  // side. The robot must skip to a reachable waypoint rather than grind in
+  // place: here waypoint 1 sits straight behind a wall and waypoint 2 is clear
+  // off to the side. computeCommand must advance the index past the stranded
+  // one instead of pivoting forever.
+  ControllerConfig cfg;
+  cfg.robot_radius = 0.2;
+  cfg.safety_margin = 0.2;
+  PurePursuitController ctrl(cfg);
+
+  std::vector<Waypoint> path(3);
+  path[0].x = 0.5;  path[0].y = 0.0;   // start
+  path[1].x = 3.0;  path[1].y = 0.0;   // straight ahead, behind the wall
+  path[2].x = 0.0;  path[2].y = 1.5;   // back away from the wall, clear
+
+  // A wall right in front of the robot, so every forward rollout collides.
+  std::vector<Eigen::Vector2d> pts;
+  for (double y = -1.5; y <= 1.5; y += 0.05) {pts.emplace_back(0.8, y);}
+  ObstacleField obstacles;
+  obstacles.setPoints(pts);
+
+  Pose2D pose(0.5, 0.0, 0.0);
+  size_t idx = 0;
+  ControlDebug dbg;
+
+  // A few cycles: the robot cannot reach waypoint 1 through the wall, so it
+  // should skip to the reachable waypoint 2.
+  for (int i = 0; i < 5 && idx < 2; ++i) {
+    ctrl.computeCommand(pose, path, idx, obstacles, 1.0, dbg);
+  }
+  EXPECT_GE(idx, 2u)
+    << "robot did not skip the waypoint stranded behind the wall (idx " << idx << ")";
+}
+
 TEST(CoveragePlanner, OverlapIsRateIndependent)
 {
   // A stalled robot re-marks the same disc every cycle. Counting each re-mark

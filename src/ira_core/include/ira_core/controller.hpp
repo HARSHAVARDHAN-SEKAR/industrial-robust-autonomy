@@ -38,6 +38,9 @@ struct ControllerConfig
   double heading_weight{1.5};
   double speed_weight{0.6};
   double clearance_stop{0.28};  ///< hard stop distance to the nearest return [m]
+  /// When blocked, how many waypoints ahead to search for a reachable one
+  /// before giving up and pivoting. Bounds the "skip stranded segment" scan.
+  std::size_t max_skip_waypoints{80};
 };
 
 struct Twist2D
@@ -54,6 +57,7 @@ struct ControlDebug
   double cross_track_error{0.0};
   double heading_error{0.0};
   size_t target_index{0};
+  bool skipped_unreachable{false};   ///< this cycle skipped a stranded waypoint
 };
 
 /// Obstacle model built each cycle from the live laser scan (so it reacts to
@@ -234,7 +238,28 @@ public:
     }
 
     if (!found) {
-      // Everything collides: rotate in place away from the obstacle.
+      // The direct path to the current target is obstructed. Before falling
+      // back to a pivot, try to skip forward to the next waypoint we can reach
+      // in a clear straight line. This is what lets the robot give up on a lane
+      // segment stranded on the far side of a shelf -- a boustrophedon lane
+      // chopped by an obstacle leaves its pieces on opposite sides of it -- and
+      // carry on down a reachable lane, instead of grinding the mission's
+      // 6-second block timer at every shelf crossing. The segment the robot is
+      // forced over is covered on a later pass or left to the edge margin.
+      const double reach = cfg_.robot_radius + cfg_.safety_margin;
+      for (size_t k = path_index + 1;
+        k < path.size() && k <= path_index + cfg_.max_skip_waypoints; ++k)
+      {
+        if (lineOfSightClear(pose, path[k], obstacles, reach)) {
+          if (!path[k].is_turn) {   // land on real lane work, not mid-arc
+            path_index = k;
+            dbg.skipped_unreachable = true;
+            break;
+          }
+        }
+      }
+      // Rotate in place away from the obstacle this cycle; the skip (if any) is
+      // picked up next cycle by the normal lookahead.
       dbg.blocked = true;
       cmd.v = 0.0;
       cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * cfg_.max_angular * 0.5;
@@ -253,6 +278,33 @@ public:
 
 private:
   static double clamp01(double v) {return std::max(0.0, std::min(1.0, v));}
+
+  /// True if a straight line from the robot to wp stays at least `clear` from
+  /// every obstacle -- i.e. the robot could drive straight to it. Sampled along
+  /// the segment at the robot's own radius so it cannot tunnel through a thin
+  /// shelf between samples.
+  static bool lineOfSightClear(
+    const Pose2D & pose, const Waypoint & wp,
+    const ObstacleField & obstacles, double clear)
+  {
+    const double dx = wp.x - pose.x, dy = wp.y - pose.y;
+    const double len = std::hypot(dx, dy);
+    if (len < 1e-3) {return true;}
+    const double step = std::max(0.05, clear * 0.5);
+    const int n = std::max(1, static_cast<int>(len / step));
+    // Ignore the first `clear` metres: when the robot is blocked it is already
+    // wedged against an obstacle, so the near field is never clear. The DWA
+    // layer handles that first body-length; here we only ask whether the path
+    // *leads* to open space the robot could not otherwise reach.
+    for (int i = 1; i <= n; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(n);
+      if (t * len < clear) {continue;}
+      if (obstacles.distanceTo(pose.x + dx * t, pose.y + dy * t) < clear) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   static double dist(double ax, double ay, double bx, double by)
   {

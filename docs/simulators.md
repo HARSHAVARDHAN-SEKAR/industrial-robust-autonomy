@@ -1,17 +1,17 @@
 # Simulators
 
-Three simulators, one autonomy stack, zero autonomy code changes between them.
+Four simulators, one autonomy stack, zero autonomy code changes between them.
 
-| | `ira_sim` (built-in) | Gazebo (gz-sim) | CARLA |
-|---|---|---|---|
-| Package | `ira_sim` | `ira_gazebo` | `ira_carla` |
-| Needs a GPU | no | helps | yes |
-| Runs in CI | **yes** | no | no |
-| Physics | 2D unicycle | rigid body | vehicle dynamics |
-| Sensors | raycast LiDAR, IMU, GNSS, odom | gpu_lidar, IMU, NavSat, RGBD | 3D LiDAR, IMU, GNSS, cameras |
-| Exact fault injection | **yes, 11 faults** | no | no |
-| Weather / lighting | no | static | **yes, the reason it is here** |
-| Best for | reproducible benchmarks, CI | geometry, contact, 3D | outdoor perception degradation |
+| | `ira_sim` (built-in) | Gazebo (gz-sim) | Isaac Sim | CARLA |
+|---|---|---|---|---|
+| Package | `ira_sim` | `ira_gazebo` | `ira_isaac` | `ira_carla` |
+| Needs a GPU | no | helps | **RTX, required** | yes |
+| Runs in CI | **yes** | no | no | no |
+| Physics | 2D unicycle | rigid body | PhysX 5, GPU | vehicle dynamics |
+| Sensors | raycast LiDAR, IMU, GNSS, odom | gpu_lidar, IMU, NavSat, RGBD | RTX LiDAR, IMU, RGBD | 3D LiDAR, IMU, GNSS, cameras |
+| Exact fault injection | **yes, 11 faults** | no | odometry and slip only | no |
+| Weather / lighting | no | static | ray-traced | **yes, the reason it is here** |
+| Best for | reproducible benchmarks, CI | geometry, contact, 3D | photoreal sensing, GPU physics | outdoor perception degradation |
 
 ## The contract
 
@@ -29,6 +29,9 @@ autonomy nodes take none.
 | out | `/ground_truth` | `nav_msgs/Odometry` | benchmark only, no autonomy node reads it |
 | out | `/joint_states` | `sensor_msgs/JointState` | `left_wheel_joint`, `right_wheel_joint` |
 | in | `/cmd_vel` | `geometry_msgs/Twist` | from `safety_monitor`, the only publisher |
+
+The `sim` launch argument selects the source: `builtin`, `gazebo`, `isaac`,
+`carla` or `none`.
 
 `map` → `odom` belongs to `ira_localization` and must **not** be published by
 any simulator.
@@ -105,7 +108,116 @@ practical reason the benchmark matrix runs on the built-in simulator.
 
 ---
 
-## 3. CARLA — outdoor perception degradation
+## 3. Isaac Sim — photoreal sensing on GPU physics
+
+Isaac Sim brings two things the others do not: an RTX-raytraced LiDAR that
+models beam physics rather than casting rays through a grid, and PhysX 5
+running on the GPU, so a crop field of 823 colliders simulates at real time.
+
+```bash
+# terminal 1 -- Isaac Sim, under ITS OWN Python (needs an RTX GPU)
+~/isaacsim/python.sh src/ira_isaac/scripts/isaac_sim_app.py --profile cleaning
+~/isaacsim/python.sh src/ira_isaac/scripts/isaac_sim_app.py --profile agriculture
+~/isaacsim/python.sh src/ira_isaac/scripts/isaac_sim_app.py --profile cleaning --headless
+
+# terminal 2 -- the ROS side
+ros2 launch ira_isaac isaac.launch.py profile:=cleaning
+```
+
+Two terminals because Isaac Sim is a standalone application with its own
+Python interpreter, not a ROS node. That split is the main practical
+difference from the Gazebo path.
+
+### The worlds are converted, not re-authored
+
+`scripts/sdf_to_usd.py` turns the SDF worlds into USD stages:
+
+```bash
+python3 src/ira_isaac/scripts/sdf_to_usd.py \
+  --world src/ira_gazebo/worlds/warehouse.sdf \
+  --out src/ira_isaac/usd/warehouse.usda
+```
+
+| | Static colliders | Dynamic rigid bodies |
+|---|---|---|
+| `warehouse.usda` | 13 | 4 pallets |
+| `crop_field.usda` | 824 | 0 |
+
+The SDF stays the single source of truth for scene geometry, which now has
+three consumers: Gazebo, Isaac Sim, and the occupancy prior that
+`world_to_map.py` rasterises. A geometry fix is made once. The converter runs
+on `pip install usd-core` alone — it does not need Isaac Sim — so the stages
+are regenerable and verifiable anywhere.
+
+The converter preserves the Z-up axis and metres-per-unit (get either wrong
+and Isaac silently applies a 100x centimetre scale), marks non-static SDF
+models as dynamic rigid bodies with mass so the robot can push a pallet, and
+copies the SDF's geodetic datum onto the stage so the GNSS bridge does not
+need a second hard-coded copy.
+
+### The robot is imported, not re-modelled
+
+`isaac_sim_app.py` expands the same xacro `ira_description` ships and feeds it
+to Isaac's URDF importer. There is no Isaac-specific robot model to drift out
+of sync.
+
+One wrinkle solved along the way: xacro only resolves `$(find pkg)` when
+ament is importable, and Isaac's Python usually has neither ament nor ROS. The
+script resolves those substitutions itself before expanding, which is what
+lets the description stay shared.
+
+### Odometry noise is added on purpose
+
+Isaac's computed chassis pose is **exact**. Handing that to the stack would
+leave localization with nothing to estimate and the health supervisor nothing
+to supervise — every run would look flawless for the wrong reason.
+
+So Isaac publishes the exact pose on a private `/isaac/odom`, and
+`isaac_bridge.py` derives:
+
+- `/ground_truth` — the exact pose, benchmark only
+- `/odom` + its TF — the same pose with integrated wheel-odometry error, using
+  the same model and the same per-profile noise values as `ira_sim`, so runs
+  are comparable between the two
+- `/gnss/fix` — a geodetic fix from the true pose, converted to `/gnss/odom`
+  by the same `gnss_to_odom.py` the Gazebo and CARLA paths use
+
+The error integrates rather than jitters: measured over a 5x5 m square loop it
+produces about 0.2 m of closure error — which is precisely what the pose graph
+exists to correct. `wheel_slip` in the config makes the wheels over-report by
+`1/(1-slip)`, reproducing the slip fault without touching the simulator.
+
+### Self-check
+
+Everything verifiable without a GPU is verifiable:
+
+```bash
+python3 src/ira_isaac/scripts/isaac_sim_app.py --profile cleaning --self-check
+```
+
+It validates the USD stage (up axis, units, physics scene, collider and
+rigid-body counts, ground collision), expands and checks the URDF (required
+frames present, wheel joints continuous and correctly named), and prints the
+OmniGraph it would build. It exits non-zero on any problem.
+
+### Honest limitations
+
+- **Isaac Sim is not in the Docker image.** It is a multi-gigabyte RTX
+  application installed on the host. Nothing else in the workspace needs it,
+  and `sdf_to_usd.py` needs only `usd-core`.
+- **The OmniGraph wiring has not been run against a live Isaac install.**
+  Isaac renamed its extensions and node types in 4.5 (`omni.isaac.*` became
+  `isaacsim.*`); every renamed identifier is collected in the `NODE_TYPES`
+  table at the top of `isaac_sim_app.py`, tried newest-first, so adapting to
+  another release is a table edit rather than a hunt through the graph code.
+  Expect to touch it on first run.
+- **Fault injection is limited to odometry error and wheel slip**, both
+  applied in `isaac_bridge.py`. The other nine faults live in `ira_sim`.
+- The USD stages are box geometry converted from SDF, so Isaac's rendering
+  fidelity is available but not yet used — there are no detailed meshes or
+  materials beyond flat colours.
+
+## 4. CARLA — outdoor perception degradation
 
 This is the one job neither other simulator can do: degrade perception the way
 real weather does. Rain scatters LiDAR returns, fog cuts range, a low sun
@@ -172,7 +284,7 @@ so the package has one fewer hard dependency, and it is unit-tested.
 
 ---
 
-## 4. Real hardware
+## 5. Real hardware
 
 The same contract applies. Replace the simulator with your drivers, publish a
 latched `/map_prior` from a previous mapping session, and confirm the LiDAR

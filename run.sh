@@ -45,8 +45,9 @@ BUILD_ARGS=()
 if [ "$SLIM" = "1" ]; then
   BUILD_ARGS+=(--build-arg BUILD_GTSAM=false
                --build-arg INSTALL_GAZEBO=false
+               --build-arg INSTALL_USD=false
                --build-arg INSTALL_CARLA_CLIENT=false)
-  echo ">> slim build: no GTSAM, no Gazebo, no CARLA client"
+  echo ">> slim build: no GTSAM, no Gazebo, no USD, no CARLA client"
 fi
 
 if [ "$REBUILD" = "1" ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then

@@ -88,10 +88,11 @@ def generate_launch_description():
             description='adaptive = full system, baseline = ablated comparison.'),
         DeclareLaunchArgument(
             'sim', default_value='builtin',
-            choices=['builtin', 'gazebo', 'carla', 'none'],
+            choices=['builtin', 'gazebo', 'carla', 'isaac', 'none'],
             description=(
                 'Which simulator feeds the stack. builtin = ira_sim; '
-                'gazebo/carla = an external bridge supplies the sensor topics; '
+                'gazebo/carla/isaac = an external bridge supplies the sensor '
+                'topics; '
                 'none = real hardware or a bag.')),
         DeclareLaunchArgument(
             'slam', default_value='true',

@@ -1,6 +1,6 @@
 # Industrial Robust Localization, Mapping & Coverage Autonomy for Service Robots
 
-**ROS 2 · C++17 · GTSAM · CARLA & Gazebo**
+**ROS 2 · C++17 · GTSAM · Isaac Sim, Gazebo & CARLA**
 
 A ROS 2 autonomy stack for coverage robots that keeps working when perception
 degrades. One reusable core, two deployed profiles: an **indoor cleaning
@@ -44,9 +44,9 @@ sensor quality signals  ->  health score [0,1]  ->  state  ->  behaviour
 ## Architecture
 
 ```
-          ┌──────────── SIMULATOR (interchangeable) ─────────────┐
-          │  ira_sim (built-in)  │  Gazebo gz-sim  │   CARLA     │
-          └──────────┬───────────┴────────┬────────┴──────┬──────┘
+     ┌─────────────── SIMULATOR (interchangeable) ────────────────┐
+     │ ira_sim (built-in) │ Gazebo │ Isaac Sim │ CARLA           │
+     └─────────┬──────────┴────┬───┴─────┬─────┴───────┬─────────┘
                      │  /scan /imu /odom /gnss /map_prior │
                      └───────────────┬────────────────────┘
                                      │              ▲ /cmd_vel
@@ -101,8 +101,9 @@ the planner believes.
 | `ira_planning` | C++ | Pure pursuit + obstacle avoidance, crop-row perception. |
 | `ira_mission` | C++ | Coverage FSM, docking, recovery, safety gate. |
 | `ira_description` | URDF/xacro | Both robots. |
-| `ira_gazebo` | SDF/launch | **Warehouse and crop-field worlds, gz bridge.** |
-| `ira_carla` | Python/launch | **CARLA bridge and timed weather scenarios.** |
+| `ira_gazebo` | SDF/launch | Warehouse and crop-field worlds, gz bridge. |
+| `ira_isaac` | USD/Python | **Isaac Sim: SDF→USD converter, app script, bridge.** |
+| `ira_carla` | Python/launch | CARLA bridge and timed weather scenarios. |
 | `ira_bringup` | launch/YAML | Demos, tuned params, the `mode` ablation switch. |
 | `ira_benchmark` | Python | Metrics, fault scenarios, comparison report. |
 
@@ -178,6 +179,12 @@ ros2 launch ira_bringup agriculture_demo.launch.py
 # Gazebo
 ros2 launch ira_gazebo gazebo.launch.py profile:=cleaning
 ros2 launch ira_gazebo gazebo.launch.py profile:=agriculture
+
+# Isaac Sim -- two terminals, because Isaac runs under its own Python
+#   terminal 1 (on the host, needs an RTX GPU):
+#     ~/isaacsim/python.sh src/ira_isaac/scripts/isaac_sim_app.py --profile cleaning
+#   terminal 2:
+ros2 launch ira_isaac isaac.launch.py profile:=cleaning
 
 # CARLA (server must be running on the host)
 ros2 launch ira_carla carla.launch.py weather:=storm_rolls_in
@@ -392,16 +399,23 @@ ros2 run xacro xacro src/ira_description/urdf/ag_robot.urdf.xacro
 
 ## Simulator independence
 
-| | built-in | Gazebo | CARLA |
-|---|---|---|---|
-| Runs in CI, no GPU | **yes** | no | no |
-| Exact fault injection | **11 faults** | no | no |
-| 3D geometry and contact | no | **yes** | yes |
-| Weather and lighting | no | static | **yes** |
+| | built-in | Gazebo | Isaac Sim | CARLA |
+|---|---|---|---|---|
+| Runs in CI, no GPU | **yes** | no | no | no |
+| Exact fault injection | **11 faults** | no | odom + slip | no |
+| 3D geometry and contact | no | **yes** | **yes, GPU** | yes |
+| Photoreal sensing | no | no | **yes** | yes |
+| Weather and lighting | no | static | ray-traced | **yes** |
 
 Every autonomy node consumes the same topics regardless of source, so changing
-simulator is a launch argument (`sim:=builtin|gazebo|carla|none`), not a code
-change. Full contract and caveats: [docs/simulators.md](docs/simulators.md).
+simulator is a launch argument (`sim:=builtin|gazebo|isaac|carla|none`), not a
+code change.
+
+The scene geometry has one source of truth: the SDF worlds. Gazebo loads them
+directly, `sdf_to_usd.py` converts them into USD stages for Isaac Sim, and
+`world_to_map.py` rasterises the same files into the occupancy prior. Three
+consumers, one geometry fix. Full contract and caveats:
+[docs/simulators.md](docs/simulators.md).
 
 ---
 
@@ -420,6 +434,7 @@ industrial-robust-autonomy/
 │   ├── ira_mission/        # coverage FSM, safety monitor
 │   ├── ira_description/    # URDF/xacro + RViz config
 │   ├── ira_gazebo/         # SDF worlds, gz plugins, ros_gz bridge
+│   ├── ira_isaac/          # USD stages, Isaac app script, ROS-side bridge
 │   ├── ira_carla/          # CARLA bridge + weather scenarios
 │   ├── ira_bringup/        # launch files + tuned parameters
 │   └── ira_benchmark/      # metrics, scenarios, comparison report
@@ -436,20 +451,37 @@ industrial-robust-autonomy/
 - [docs/health_supervisor.md](docs/health_supervisor.md) — the research contribution in detail
 - [docs/pose_graph.md](docs/pose_graph.md) — GTSAM iSAM2, the fallback optimiser, loop closure
 - [docs/faults.md](docs/faults.md) — every fault, its magnitude, and the expected response
-- [docs/simulators.md](docs/simulators.md) — the simulator contract, Gazebo and CARLA
+- [docs/simulators.md](docs/simulators.md) — the simulator contract, Gazebo, Isaac Sim and CARLA
 
 ## Status
 
-Verified: `ira_core` compiles clean under `-Wall -Wextra -Wpedantic`, 44/44
-unit tests pass, all four robot descriptions expand through xacro with their
-kinematic trees validated, both Gazebo worlds parse and rasterise, the
-GNSS projection and the CARLA point-cloud reduction are unit-tested, and a
-static audit confirms every launch reference, package dependency, interface
-field and YAML parameter resolves.
+What has been verified, and how:
 
-The ROS nodes have not yet been compiled against a real ROS 2 installation —
-ROS 2 is not installable in the environment this was written in. Expect a small
-number of `colcon build` fixes on first run; CI is configured to catch them.
+| Area | Evidence |
+|---|---|
+| `ira_core` algorithms | 44/44 unit tests pass; every header self-contained under `-Werror` |
+| Pose graph | loop closure measured: 0.507 → 0.0003 m endpoint, 20x mean-error cut over two laps |
+| Robot descriptions | all four expand through xacro, kinematic trees and sensor frames validated |
+| Gazebo worlds | both parse; rasterised to occupancy grids and inspected visually |
+| USD stages | opened with `usd-core`; geometry round-trips against the SDF to 2 cm, physics APIs and Z-up/metre units confirmed |
+| Isaac app | `--self-check` passes on both profiles: stage, URDF, joint names, graph plan |
+| Odometry error model | drift accumulates with distance; slip over-reports by `1/(1-slip)` |
+| GNSS projection | round-trips to 1e-6 m |
+| CARLA reduction | point-cloud to scan unit-tested (height band, nearest return, bearings, range gate) |
+| Whole workspace | static audit: every launch reference, package dependency, interface field and YAML parameter resolves |
+
+Not yet verified, stated plainly:
+
+- **The ROS nodes have not been compiled against a real ROS 2 installation.**
+  ROS 2 is not installable in the environment this was written in. Expect a
+  small number of `colcon build` fixes on first run; CI is configured to catch
+  them.
+- **The Isaac Sim OmniGraph wiring has not been run against a live Isaac
+  install.** Isaac renamed its extensions and node types in 4.5; every
+  renamed identifier is collected in one `NODE_TYPES` table so adapting is a
+  table edit. Expect to touch it on first run.
+- Gazebo and CARLA runtime behaviour is likewise untested; neither can be
+  installed here.
 
 ## Demo videos
 

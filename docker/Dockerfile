@@ -107,6 +107,25 @@ RUN if [ "$INSTALL_GAZEBO" = "true" ]; then \
     fi
 
 # ---------------------------------------------------------------------------
+# Isaac Sim.
+#
+# The Isaac Sim application is NOT installed here: it is a multi-gigabyte RTX
+# application that runs on the host under its own Python interpreter. Only the
+# USD runtime is installed, which is all sdf_to_usd.py needs to regenerate the
+# USD stages and all isaac_sim_app.py --self-check needs to validate them.
+#
+# Isaac itself talks to this container over the ROS 2 DDS network, so set the
+# same ROS_DOMAIN_ID in both. See docs/simulators.md.
+# ---------------------------------------------------------------------------
+ARG INSTALL_USD=true
+RUN if [ "$INSTALL_USD" = "true" ]; then \
+      pip3 install --no-cache-dir "usd-core>=23.11" || \
+      echo "usd-core unavailable; the SDF->USD converter will not run here" ; \
+    else \
+      echo "skipping the USD runtime" ; \
+    fi
+
+# ---------------------------------------------------------------------------
 # CARLA.
 #
 # The CARLA *server* is a multi-gigabyte GPU application and is NOT installed

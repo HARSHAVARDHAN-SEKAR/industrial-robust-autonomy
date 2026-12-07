@@ -17,6 +17,7 @@ services:
         # the built-in simulator needs neither Gazebo nor CARLA.
         BUILD_GTSAM: "true"
         INSTALL_GAZEBO: "true"
+        INSTALL_USD: "true"
         INSTALL_CARLA_CLIENT: "true"
     image: industrial-robust-autonomy:latest
     container_name: ira_dev
@@ -29,6 +30,7 @@ services:
       - RCUTILS_COLORIZED_OUTPUT=1
       # CARLA runs on the host, not in this container.
       - CARLA_HOST=${CARLA_HOST:-localhost}
+      # Isaac Sim runs on the host; it must share this domain id.
       - CARLA_PORT=${CARLA_PORT:-2000}
       # Uncomment these and the X11 volume below for RViz / the Gazebo GUI.
       # - DISPLAY=${DISPLAY}

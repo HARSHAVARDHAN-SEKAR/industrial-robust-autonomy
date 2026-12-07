@@ -21,6 +21,7 @@ else
 fi
 command -v gz >/dev/null 2>&1 && GAZEBO="yes" || GAZEBO="no"
 python3 -c "import carla" >/dev/null 2>&1 && CARLA="client installed" || CARLA="client not installed"
+python3 -c "from pxr import Usd" >/dev/null 2>&1 && USD="yes (SDF->USD converter ready)" || USD="no"
 
 if [ -t 1 ]; then
 cat <<BANNER
@@ -30,6 +31,7 @@ cat <<BANNER
 
   GTSAM:  ${GTSAM}
   Gazebo: ${GAZEBO}
+  USD:    ${USD}
   CARLA:  ${CARLA}
 
   1) build      colcon build --symlink-install
@@ -39,6 +41,8 @@ cat <<BANNER
 
   gazebo        ros2 launch ira_gazebo gazebo.launch.py profile:=cleaning
                 ros2 launch ira_gazebo gazebo.launch.py profile:=agriculture
+  isaac         ros2 launch ira_isaac isaac.launch.py profile:=cleaning
+                (run isaac_sim_app.py on the HOST under isaacsim/python.sh)
   carla         ros2 launch ira_carla carla.launch.py weather:=storm_rolls_in
 
   faults        ros2 run ira_benchmark fault_injector lidar_dropout on

@@ -167,6 +167,15 @@ xacro.
 | `use_recovery` | `mission_manager` | blocked lanes end the mission instead of being skipped and retried |
 | `use_slip_adaptation` | `localization` | process noise is not inflated on wheel slip |
 | `use_loop_closure` | `pose_graph` | no loop closures; the graph is odometry only, so drift accumulates unboundedly |
+
+The scene geometry has a single source of truth, which is worth stating as an
+architectural property rather than a detail: the SDF worlds in `ira_gazebo`.
+Gazebo loads them directly, `ira_isaac/sdf_to_usd.py` converts them into USD
+stages, and `ira_gazebo/world_to_map.py` rasterises them into the latched
+`/map_prior`. Three consumers, one place to fix a wall. `validate_usd.py`
+exists to keep the converted stages honest, because a committed USD stage that
+had drifted from its SDF would make Isaac and Gazebo simulate different worlds
+and show up as a localization bug that reproduces in only one of them.
 | `auto_relocalize` | `localization` | no automatic global relocalization |
 | `enforce_health` | `safety_monitor` | the safety gate ignores the LOST state |
 
@@ -197,5 +206,7 @@ so both arms produce comparable `/localization/health` telemetry and the
   published and feed the health supervisor, but the occupancy grid is not
   re-rendered from the corrected trajectory.
 - Fault injection exists only in `ira_sim`, so the benchmark matrix runs
-  there. Gazebo and CARLA are used for geometry and for weather respectively,
-  not for reproducible fault scenarios.
+  there. Gazebo, Isaac Sim and CARLA are used for geometry, photoreal sensing
+  and weather respectively, not for reproducible fault scenarios. The Isaac
+  path is the partial exception: odometry error and wheel slip are applied by
+  `isaac_bridge.py`, because Isaac's own chassis pose is exact.

@@ -85,6 +85,33 @@ jobs:
           done
           echo "both worlds parse and rasterise into occupancy grids"
 
+      - name: Validate Isaac Sim assets and self-check
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          pip3 install --quiet "usd-core>=23.11"
+          PREFIX="$(ros2 pkg prefix ira_isaac)/lib/ira_isaac"
+          WORLDS="$(ros2 pkg prefix ira_gazebo)/share/ira_gazebo/worlds"
+          mkdir -p /tmp/usd
+          for w in warehouse crop_field; do
+            # Regenerate from the SDF, then check the committed stage AND the
+            # fresh one. A committed stage that has drifted from its SDF is a
+            # silent way for Isaac and Gazebo to simulate different worlds.
+            python3 "$PREFIX/sdf_to_usd.py" --world "$WORLDS/$w.sdf" \
+              --out "/tmp/usd/$w.usda"
+            python3 "$PREFIX/validate_usd.py" --usd "/tmp/usd/$w.usda" \
+              --world "$WORLDS/$w.sdf"
+            python3 "$PREFIX/validate_usd.py" \
+              --usd "$(ros2 pkg prefix ira_isaac)/share/ira_isaac/usd/$w.usda" \
+              --world "$WORLDS/$w.sdf"
+          done
+          # Validates the stage, the URDF, and the joint names the OmniGraph
+          # will drive. Needs no GPU and no Isaac Sim install.
+          for prof in cleaning agriculture; do
+            python3 "$PREFIX/isaac_sim_app.py" --profile "$prof" --self-check
+          done
+
       - name: Smoke test the full stack (headless, 45 s)
         shell: bash
         run: |

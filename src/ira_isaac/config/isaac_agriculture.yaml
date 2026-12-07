@@ -1,0 +1,35 @@
+# Isaac Sim ROS-side parameters, Profile B (crop field).
+
+isaac_bridge:
+  ros__parameters:
+    odom_noise_linear: 0.05
+    odom_noise_angular: 0.05
+    # Field soil is loose; a little slip is the normal case outdoors.
+    wheel_slip: 0.05
+    publish_gnss: true
+    gnss_noise: 0.04
+    gnss_rate_divisor: 2
+    datum_latitude: 46.2276
+    datum_longitude: 2.2137
+    origin_x: 0.0
+    origin_y: 0.0
+    seed: 0
+
+gnss_to_odom:
+  ros__parameters:
+    use_first_fix_as_datum: false
+    datum_latitude: 46.2276
+    datum_longitude: 2.2137
+    frame_id: "map"
+    child_frame_id: "gnss_link"
+    default_variance: 0.0016
+    origin_x: 0.0
+    origin_y: 0.0
+
+map_prior_publisher:
+  ros__parameters:
+    resolution: 0.05
+    # Crops are not furniture: the prior is not deliberately stale here.
+    prior_map_drift: 0.0
+    seed: 1
+    frame_id: "map"

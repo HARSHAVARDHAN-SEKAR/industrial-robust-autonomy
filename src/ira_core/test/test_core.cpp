@@ -1,5 +1,7 @@
 // Copyright 2026 Harshavardhan Sekar. Apache-2.0
 #include <gtest/gtest.h>
+#include <map>
+#include <array>
 
 #include <cmath>
 #include <random>
@@ -509,6 +511,71 @@ TEST(CoveragePlanner, TurnAroundsLetTheRobotRoundLaneEnds)
   }
   EXPECT_GE(max_lane, 3)
     << "robot only reached lane " << max_lane << "; it is pivoting at lane ends";
+}
+
+TEST(CoveragePlanner, VerticalLanesRunDownAislesNotAcrossShelves)
+{
+  // A hall taller than it is wide (12 x 16 m) with three tall vertical shelves
+  // that run most of its height. Horizontal lanes make the robot try to cross
+  // shelf after shelf and stall; vertical lanes run the full aisle height.
+  GridMap map(240, 320, 0.05, 0.0, 0.0);
+  for (int y = 0; y < 320; ++y) {for (int x = 0; x < 240; ++x) {map.set(x, y, CELL_FREE);}}
+  for (int x = 0; x < 240; ++x) {map.set(x, 0, CELL_OCCUPIED); map.set(x, 319, CELL_OCCUPIED);}
+  for (int y = 0; y < 320; ++y) {map.set(0, y, CELL_OCCUPIED); map.set(239, y, CELL_OCCUPIED);}
+  // Shelves: tall in y (10 m), thin in x, leaving vertical aisles between them.
+  auto shelf = [&](double x0, double y0, double w, double h) {
+    for (double x = x0; x < x0 + w; x += 0.025) {
+      for (double y = y0; y < y0 + h; y += 0.025) {
+        int mx = 0, my = 0;
+        if (map.worldToMap(x, y, mx, my)) {map.set(mx, my, CELL_OCCUPIED);}
+      }
+    }
+  };
+  shelf(3.0, 3.0, 0.6, 10.0);
+  shelf(6.0, 3.0, 0.6, 10.0);
+  shelf(9.0, 3.0, 0.6, 10.0);
+
+  auto longestRun = [](const CoveragePlanner & p) {
+    std::map<int, std::array<double, 4>> ext;
+    for (const auto & w : p.waypoints()) {
+      auto it = ext.find(w.lane);
+      if (it == ext.end()) {ext[w.lane] = {w.x, w.x, w.y, w.y};}
+      else {
+        auto & e = it->second;
+        e[0] = std::min(e[0], w.x); e[1] = std::max(e[1], w.x);
+        e[2] = std::min(e[2], w.y); e[3] = std::max(e[3], w.y);
+      }
+    }
+    double best = 0.0;
+    for (const auto & kv : ext) {
+      best = std::max(best, std::max(kv.second[1] - kv.second[0], kv.second[3] - kv.second[2]));
+    }
+    return best;
+  };
+
+  CoverageConfig cfg;
+  cfg.robot_radius = 0.2;
+  cfg.planning_clearance = 0.35;
+
+  cfg.vertical_lanes = false;
+  CoveragePlanner horiz(cfg);
+  horiz.plan(map);
+  ASSERT_FALSE(horiz.waypoints().empty());
+
+  cfg.vertical_lanes = true;
+  CoveragePlanner vert(cfg);
+  vert.plan(map);
+  ASSERT_FALSE(vert.waypoints().empty());
+
+  // Vertical lanes sweep the full aisle height in one run; horizontal lanes in
+  // the shelf band are chopped into short segments between the shelves.
+  EXPECT_GT(longestRun(vert), longestRun(horiz) + 1.0)
+    << "vertical " << longestRun(vert) << " m vs horizontal " << longestRun(horiz) << " m";
+
+  // Coverage accounting still works in the real frame after the transpose.
+  EXPECT_GT(vert.stats().total_cells, 0u);
+  vert.markCovered(1.5, 8.0);
+  EXPECT_GT(vert.stats().covered_cells, 0u);
 }
 
 TEST(CoveragePlanner, OverlapIsRateIndependent)

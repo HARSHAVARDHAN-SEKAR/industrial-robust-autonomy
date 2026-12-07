@@ -96,6 +96,11 @@ public:
     cov_cfg_.planning_clearance = declare_parameter<double>(
       "planning_clearance", cov_cfg_.robot_radius + 0.35);
     cov_cfg_.min_lane_length = declare_parameter<double>("min_lane_length", 0.8);
+    // Sweep down the aisles, not across the shelves. The cleaning warehouse has
+    // tall vertical shelves, so horizontal lanes would make the robot try to
+    // cross five shelves on every lane and stall; vertical lanes run clear down
+    // each aisle.
+    cov_cfg_.vertical_lanes = declare_parameter<bool>("vertical_lanes", false);
 
     dock_x_ = declare_parameter<double>("dock_x", 1.2);
     dock_y_ = declare_parameter<double>("dock_y", 1.2);

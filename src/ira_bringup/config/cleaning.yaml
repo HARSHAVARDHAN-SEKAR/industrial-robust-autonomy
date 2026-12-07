@@ -111,6 +111,11 @@ mission_manager:
     # above. Lanes planned any tighter cannot be driven: the local planner
     # refuses every rollout into them and the robot stalls at lane 0.
     planning_clearance: 0.67
+    # The warehouse shelves are tall and run vertically with aisles between
+    # them, so sweep lanes vertically (down the aisles) rather than across the
+    # shelves. Horizontal lanes made the robot stall trying to cross shelf
+    # after shelf at the top of the bottom band.
+    vertical_lanes: true
     waypoint_spacing: 0.35
     min_lane_length: 0.8
     dock_x: 1.2

@@ -75,6 +75,11 @@ struct CoverageConfig
   /// The thin edge strip this leaves uncovered is what a wall-follow pass is
   /// for. 0 keeps lanes running fully to the wall (the old behaviour).
   double turn_margin{0.35};
+  /// Sweep lanes down the map's y axis instead of across its x axis. Set this
+  /// to match the long axis of the aisles: a warehouse with tall shelves and
+  /// vertical aisles wants vertical lanes, so the robot drives down each aisle
+  /// rather than trying to cross shelf after shelf.
+  bool vertical_lanes{false};
   double waypoint_spacing{0.35};///< sampling along a lane [m]
   double min_lane_length{0.6};  ///< discard slivers shorter than this [m]
 };
@@ -103,19 +108,55 @@ public:
     return cfg_.planning_clearance > 1e-9 ? cfg_.planning_clearance : cfg_.robot_radius;
   }
 
+  /// Transpose a grid (swap x and y). Assumes origin (0,0), which every map in
+  /// this project uses. Used to sweep lanes along the other axis.
+  static GridMap transposed(const GridMap & m)
+  {
+    GridMap t(m.height(), m.width(), m.resolution(), 0.0, 0.0);
+    for (int j = 0; j < m.width(); ++j) {
+      for (int i = 0; i < m.height(); ++i) {
+        t.set(i, j, m.data()[m.index(j, i)]);
+      }
+    }
+    return t;
+  }
+
   void plan(const GridMap & map)
   {
-    map_ = map;
-    inflated_ = map.inflated(effectiveClearance());
     waypoints_.clear();
-    covered_.assign(map_.data().size(), 0);
     blocked_lanes_.clear();
-    stats_ = CoverageStats{};
+    const double clr = effectiveClearance();
 
+    // Generate the lanes. With vertical_lanes the sweep runs on a transposed
+    // map, so lanes run down the map's y axis instead of across its x axis --
+    // i.e. down warehouse aisles rather than across the shelves that block
+    // them. The waypoints come back in the transposed frame and are swapped
+    // to the real frame afterwards.
+    if (cfg_.vertical_lanes) {
+      map_ = transposed(map);
+      inflated_ = map_.inflated(clr);
+      sweepLanes();
+      for (auto & wp : waypoints_) {std::swap(wp.x, wp.y);}
+    } else {
+      map_ = map;
+      inflated_ = map.inflated(clr);
+      sweepLanes();
+    }
+
+    // Coverage accounting is always in the real frame.
+    map_ = map;
+    inflated_ = map.inflated(clr);
+    covered_.assign(map_.data().size(), 0);
+    stats_ = CoverageStats{};
     for (size_t i = 0; i < map_.data().size(); ++i) {
       if (map_.data()[i] == CELL_FREE) {stats_.total_cells++;}
     }
+  }
 
+  /// Sweep horizontal lanes across map_, filling waypoints_. On a transposed
+  /// map this produces vertical lanes in the real frame.
+  void sweepLanes()
+  {
     const double lane_step = std::max(0.05, cfg_.tool_width * (1.0 - cfg_.lane_overlap));
     const double y0 = map_.originY();
     const double y1 = y0 + map_.height() * map_.resolution();

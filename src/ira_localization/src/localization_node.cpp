@@ -6,7 +6,9 @@
 // raw quality signals the health supervisor consumes.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>

@@ -11,7 +11,11 @@
 // docs/simulators.md for the Gazebo and CARLA bridges.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>

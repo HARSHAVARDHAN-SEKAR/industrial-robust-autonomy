@@ -5,6 +5,7 @@
 // without the rest of the stack -- which is how the benchmark sweeps its
 // weights offline.
 
+#include <cstdint>
 #include <memory>
 #include <string>
 

@@ -6,6 +6,9 @@
 //
 // Set use_health:=false to reproduce the baseline system.
 
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>

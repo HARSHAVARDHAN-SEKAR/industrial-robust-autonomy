@@ -7,9 +7,13 @@
 // the localization supervisor, independently of whatever the planner thinks.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <string>
 
 #include "rclcpp/rclcpp.hpp"
 

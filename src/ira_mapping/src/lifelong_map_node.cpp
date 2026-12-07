@@ -7,6 +7,12 @@
 // working /map that localization and the coverage planner consume, plus the
 // map-consistency signal used by the health supervisor.
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>

@@ -13,7 +13,12 @@ world_sim:
     odom_noise_linear: 0.03
     odom_noise_angular: 0.03
     imu_noise: 0.004
-    num_people: 5
+    # Three wanderers is a working warehouse. The permanent crowd used to be
+    # five, which in a 24x16 m floor with shelving kept something inside the
+    # safety monitor's slow zone almost continuously -- the robot covered
+    # 0.44% of the floor in 62 s. Use the `crowd` fault injection to test
+    # density on demand rather than making it the nominal condition.
+    num_people: 3
     start_x: 2.0
     start_y: 2.0
     start_theta: 0.0
@@ -79,7 +84,15 @@ local_planner:
     lookahead: 0.55
     goal_tolerance: 0.22
     robot_radius: 0.32
-    safety_margin: 0.15
+    # Must be chosen against safety_monitor.slow_distance below, not in
+    # isolation. The planner only steers around an obstacle once a rollout
+    # comes within robot_radius + safety_margin; the safety monitor starts
+    # cutting forward speed at slow_distance. With 0.15 the planner rejected
+    # at 0.47 m while the monitor throttled from 1.00 m, so for half a metre
+    # the robot drove straight at the obstacle ever more slowly instead of
+    # going around it. At 0.35 the planner commits to a turn at 0.67 m, while
+    # it still has room to take one.
+    safety_margin: 0.35
     sim_horizon: 1.2
     obstacle_weight: 2.5
     control_rate: 15.0
@@ -110,7 +123,10 @@ safety_monitor:
   ros__parameters:
     stop_distance: 0.40
     slow_distance: 1.00
-    front_half_angle: 0.9
+    # +-40 deg. At the 1.00 m slow distance this spans +-0.84 m laterally,
+    # already generous for a 0.32 m robot. The previous 0.9 rad (+-52 deg)
+    # throttled for returns the robot would pass well to the side of.
+    front_half_angle: 0.7
     cmd_timeout: 0.6
     max_linear: 0.6
 

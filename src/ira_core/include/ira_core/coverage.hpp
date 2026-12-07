@@ -30,7 +30,7 @@ struct CoverageStats
 {
   size_t total_cells{0};
   size_t covered_cells{0};
-  size_t overlap_events{0};   ///< re-visits of already-covered cells
+  size_t overlap_events{0};   ///< cells covered more than once, counted once each
   size_t blocked_cells{0};
 
   double coveragePercent() const
@@ -41,6 +41,13 @@ struct CoverageStats
 
   double missedPercent() const {return 100.0 - coveragePercent();}
 
+  /// Percentage of covered cells that were visited more than once.
+  ///
+  /// Each cell contributes at most one overlap event, however many times it is
+  /// re-marked. Counting every re-mark instead makes the figure depend on the
+  /// rate markCovered() is called at and unbounded above: a robot that stalls
+  /// on one spot for a minute reports thousands of percent, which is how this
+  /// was first noticed.
   double overlapPercent() const
   {
     if (covered_cells == 0) {return 0.0;}
@@ -164,11 +171,15 @@ public:
         if (!map_.inBounds(nx, ny)) {continue;}
         const size_t idx = map_.index(nx, ny);
         if (map_.data()[idx] != CELL_FREE) {continue;}
+        // covered_ doubles as a visit counter: 0 = never, 1 = once,
+        // 2 = more than once and already counted as overlap. Saturating at 2
+        // keeps each cell's contribution to overlap_events at one.
         if (covered_[idx] == 0) {
           covered_[idx] = 1;
           stats_.covered_cells++;
           fresh++;
-        } else {
+        } else if (covered_[idx] == 1) {
+          covered_[idx] = 2;
           stats_.overlap_events++;
         }
       }

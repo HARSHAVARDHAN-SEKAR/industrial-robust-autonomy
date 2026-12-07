@@ -80,7 +80,10 @@ local_planner:
     lookahead: 0.9
     goal_tolerance: 0.30
     robot_radius: 0.50
-    safety_margin: 0.20
+    # Chosen against safety_monitor.slow_distance (1.40 m) -- see the note in
+    # cleaning.yaml. A field robot carries more momentum and needs to commit
+    # to a headland-style deviation earlier than an indoor scrubber.
+    safety_margin: 0.45
     sim_horizon: 1.5
     obstacle_weight: 3.0
     control_rate: 15.0

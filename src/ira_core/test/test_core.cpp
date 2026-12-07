@@ -377,6 +377,39 @@ TEST(CoveragePlanner, BlockedLaneIsSkippedAndRetryable)
   EXPECT_FALSE(planner.isLaneBlocked(1));
 }
 
+TEST(CoveragePlanner, OverlapIsRateIndependent)
+{
+  // A stalled robot re-marks the same disc every cycle. Counting each re-mark
+  // made overlapPercent depend on the call rate and grow without bound; a
+  // 62-second stall reported 5757%. Each cell may contribute one overlap
+  // event, so the figure stays bounded and means something.
+  const auto map = makeRoom();
+  CoveragePlanner planner;
+  planner.plan(map);
+
+  // Two passes over one spot: every cell of the disc is now an overlap, so
+  // the figure is 100% of the covered area and cannot climb past it.
+  planner.markCovered(5.0, 4.0);
+  ASSERT_GT(planner.stats().covered_cells, 0u) << "test fixture must be free space";
+  planner.markCovered(5.0, 4.0);
+  const double after_two = planner.stats().overlapPercent();
+  for (int i = 0; i < 400; ++i) {
+    planner.markCovered(5.0, 4.0);
+  }
+  EXPECT_NEAR(planner.stats().overlapPercent(), after_two, 1e-9)
+    << "400 further re-marks of the same spot must not change the figure";
+  EXPECT_LE(planner.stats().overlapPercent(), 100.0)
+    << "overlap cannot exceed the covered area; got "
+    << planner.stats().overlapPercent();
+
+  // Driving on reaches new cells, which must not be counted as overlap.
+  const size_t overlap_before = planner.stats().overlap_events;
+  const size_t fresh = planner.markCovered(6.2, 4.0);
+  EXPECT_GT(fresh, 0u) << "a step of 1.2 m must reach new ground";
+  EXPECT_EQ(planner.stats().overlap_events, overlap_before)
+    << "fresh ground is not overlap";
+}
+
 TEST(CoveragePlanner, OverlapIsAccounted)
 {
   const auto map = makeRoom();

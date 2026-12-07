@@ -185,6 +185,46 @@ so both arms produce comparable `/localization/health` telemetry and the
 
 ---
 
+## The planner and the safety monitor share one distance scale
+
+The local planner owns steering; the safety monitor owns the veto. They look at
+the same `/scan` and must agree about what counts as close, or they fight each
+other. Two numbers set the handover and have to be chosen together:
+
+| Parameter | Owner | Cleaning | Agriculture | What happens at it |
+|---|---|---|---|---|
+| `robot_radius + safety_margin` | local planner | 0.67 m | 0.95 m | rollouts through here are rejected, so the robot steers around |
+| `slow_distance` | safety monitor | 1.00 m | 1.40 m | forward speed starts being scaled down |
+| `stop_distance` | safety monitor | 0.40 m | 0.60 m | forward motion refused; rotation still allowed |
+
+The ordering that matters is **`stop_distance` < planner rejection <
+`slow_distance`**. The planner must commit to a deviation *inside* the zone the
+monitor is already throttling, but *before* the monitor refuses forward motion
+altogether.
+
+Getting this wrong does not announce itself as a crash. The first full-stack
+cleaning run had `safety_margin = 0.15`, so the planner rejected only below
+0.47 m while the monitor throttled from 1.00 m. Across that half-metre the
+planner saw no reason to turn and kept commanding straight ahead, the monitor
+scaled the speed down toward its floor, and the robot crept at an obstacle it
+never decided to avoid. It covered 0.44% of the floor in 62 seconds with no
+error logged anywhere — every node was behaving exactly as written.
+
+Two things made that hard to see, both since fixed:
+
+- The monitor logged its reason whenever the string changed, and the string
+  carried the measured distance, so it logged at the full 20 Hz and the real
+  transitions were buried. It now logs on a change of *category*.
+- `overlapPercent()` counted every re-mark of an already-covered cell. Called
+  at 5 Hz, a stalled robot accumulated overlap without bound and reported
+  5757%. Each cell now contributes at most one overlap event, which makes the
+  figure rate-independent and bounded by 100%. Regression test:
+  `CoveragePlanner.OverlapIsRateIndependent`.
+
+The lesson generalises: a speed-scaling safety layer and a path-choosing
+planner must be tuned against each other, because a robot that is slowed but
+not redirected makes no progress and raises no alarm.
+
 ## Known limitations
 
 - The scan matcher is a brute-force correlative search, coarse-to-fine. It is

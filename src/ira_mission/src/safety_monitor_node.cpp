@@ -90,41 +90,60 @@ private:
   {
     geometry_msgs::msg::Twist out;
     std::string reason = "clear";
+    // The reason string carries the measured distance, which changes every
+    // cycle. Logging on a change of `reason` therefore logged at the full
+    // 20 Hz. The category is what an operator actually wants to see change.
+    std::string category = "clear";
 
     const bool stale = (now() - last_cmd_).seconds() > cmd_timeout_;
 
     if (estop_) {
       reason = "estop engaged";
+      category = "estop";
     } else if (stale) {
       reason = "command timeout";
+      category = "timeout";
     } else if (enforce_health_ && health_safe_stop_) {
       reason = "localization lost - safe stop";
+      category = "safe_stop";
     } else if (have_scan_ && nearest_front_ < stop_distance_ && cmd_.linear.x > 0.0) {
       // Forward motion refused, but rotation in place is still allowed so the
       // robot can turn away from whatever is in front of it.
       out.angular.z = clamp(cmd_.angular.z, -1.5, 1.5);
       reason = "obstacle at " + fmt(nearest_front_) + " m - forward blocked";
+      category = "blocked";
     } else {
       out = cmd_;
       if (have_scan_ && nearest_front_ < slow_distance_ && out.linear.x > 0.0) {
         const double f = (nearest_front_ - stop_distance_) /
           std::max(1e-3, slow_distance_ - stop_distance_);
-        out.linear.x *= clamp(f, 0.15, 1.0);
+        // Floor at 0.35 rather than 0.15: the local planner already slows for
+        // its own turn penalty, and the two multiply. A floor low enough to
+        // make the robot crawl means it never clears the obstacle it is
+        // slowing for, which is a deadlock rather than caution.
+        out.linear.x *= clamp(f, 0.35, 1.0);
         reason = "slowing for obstacle at " + fmt(nearest_front_) + " m";
+        category = "slowing";
       }
       out.linear.x = clamp(out.linear.x, -max_linear_, max_linear_);
     }
 
     pub_cmd_->publish(out);
 
+    // Always publish the detailed reason; log only when the category changes.
     if (reason != last_reason_) {
       std_msgs::msg::String s;
       s.data = reason;
       pub_reason_->publish(s);
-      if (reason != "clear") {
+      last_reason_ = reason;
+    }
+    if (category != last_category_) {
+      if (category == "clear") {
+        RCLCPP_INFO(get_logger(), "safety: clear");
+      } else {
         RCLCPP_INFO(get_logger(), "safety: %s", reason.c_str());
       }
-      last_reason_ = reason;
+      last_category_ = category;
     }
   }
 
@@ -152,6 +171,7 @@ private:
   bool have_scan_{false};
   double nearest_front_{99.0};
   std::string last_reason_;
+  std::string last_category_;
   geometry_msgs::msg::Twist cmd_;
   rclcpp::Time last_cmd_;
 

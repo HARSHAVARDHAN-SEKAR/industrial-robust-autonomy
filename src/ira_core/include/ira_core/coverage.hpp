@@ -58,7 +58,15 @@ struct CoverageStats
 struct CoverageConfig
 {
   double tool_width{0.50};      ///< effective cleaning/implement width [m]
-  double robot_radius{0.30};    ///< clearance used to inflate obstacles [m]
+  double robot_radius{0.30};    ///< physical half-width of the robot [m]
+  /// Clearance the lanes are planned with. MUST match the clearance the local
+  /// planner enforces (its robot_radius + safety_margin), not the robot's
+  /// physical radius. Planning at the physical radius emits perimeter lanes
+  /// that the local planner refuses to drive, so the robot sits at the start
+  /// of lane 0 and never moves -- with no error anywhere, because every
+  /// component is behaving exactly as written. 0 means "fall back to
+  /// robot_radius".
+  double planning_clearance{0.0};
   double lane_overlap{0.10};    ///< fraction of tool width overlapped between lanes
   double waypoint_spacing{0.35};///< sampling along a lane [m]
   double min_lane_length{0.6};  ///< discard slivers shorter than this [m]
@@ -82,10 +90,16 @@ public:
 
   /// Build the coverage plan. `map` must be an occupancy grid where free
   /// cells are CELL_FREE.
+  /// The clearance lanes are actually planned with.
+  double effectiveClearance() const
+  {
+    return cfg_.planning_clearance > 1e-9 ? cfg_.planning_clearance : cfg_.robot_radius;
+  }
+
   void plan(const GridMap & map)
   {
     map_ = map;
-    inflated_ = map.inflated(cfg_.robot_radius);
+    inflated_ = map.inflated(effectiveClearance());
     waypoints_.clear();
     covered_.assign(map_.data().size(), 0);
     blocked_lanes_.clear();

@@ -418,6 +418,41 @@ TEST(Controller, IndexAdvancesPastAWaypointPassedWide)
   EXPECT_GE(idx, before) << "path index must be monotone";
 }
 
+TEST(CoveragePlanner, EveryLaneIsDrivableByTheLocalPlanner)
+{
+  // The stall that left the robot motionless at lane 0 with nothing logged:
+  // coverage inflated obstacles by the robot's physical radius (0.32 m) while
+  // the local planner refuses any rollout within robot_radius + safety_margin
+  // (0.67 m). Perimeter lanes were therefore undrivable by construction. Every
+  // waypoint the planner emits must clear the distance the local planner
+  // actually enforces, or the mission cannot be executed at all.
+  const auto map = makeRoom();
+
+  CoverageConfig cfg;
+  cfg.robot_radius = 0.32;
+  cfg.planning_clearance = 0.32 + 0.35;   // local planner's rejection radius
+  CoveragePlanner planner(cfg);
+  planner.plan(map);
+
+  ASSERT_FALSE(planner.waypoints().empty());
+
+  // A map inflated by the local planner's clearance: a waypoint sitting on a
+  // non-free cell here is one the local planner would refuse to drive into.
+  const GridMap forbidden = map.inflated(0.32 + 0.35);
+
+  size_t undrivable = 0;
+  for (const auto & wp : planner.waypoints()) {
+    int cx = 0, cy = 0;
+    if (!forbidden.worldToMap(wp.x, wp.y, cx, cy)) {continue;}
+    if (forbidden.data()[forbidden.index(cx, cy)] != CELL_FREE) {++undrivable;}
+  }
+
+  EXPECT_EQ(undrivable, 0u)
+    << undrivable << " of " << planner.waypoints().size()
+    << " waypoints are inside the local planner's rejection radius; the robot "
+    << "would stall on them with no error reported";
+}
+
 TEST(CoveragePlanner, OverlapIsRateIndependent)
 {
   // A stalled robot re-marks the same disc every cycle. Counting each re-mark

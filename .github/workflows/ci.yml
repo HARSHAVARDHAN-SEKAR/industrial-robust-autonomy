@@ -124,6 +124,10 @@ jobs:
           ls -la results/
           test -n "$(ls results/*.json 2>/dev/null)" || \
             { echo "no metrics were produced"; exit 1; }
+          # A file existing is not a passing run. Assert the robot actually
+          # moved: this step used to pass with a robot stalled at lane 0.
+          python3 src/ira_benchmark/scripts/check_run.py results/ \
+            --min-distance 5.0 --min-coverage 1.0
 
       - name: Upload run artefacts
         if: always()

@@ -251,6 +251,43 @@ and when the lookahead exceeds the spacing they are guaranteed to disagree.
 Regression test: `Controller.IndexAdvancesPastAWaypointPassedWide`, which
 reports `index stuck at 0` against the old logic.
 
+### One clearance number, three components
+
+The deepest of the three stalls. Coverage, the local planner and the safety
+monitor each had their own idea of how close the robot may come to an
+obstacle, and nothing forced them to agree:
+
+| Component | Clearance it used | Effect |
+|---|---|---|
+| coverage planner | `robot_radius` (0.32 m) | planned lanes 0.32 m from walls |
+| local planner | `robot_radius + safety_margin` (0.67 m) | refused to drive within 0.67 m |
+| safety monitor | `stop_distance` 0.40 m / `slow_distance` 1.00 m | throttled, then vetoed |
+
+Coverage was emitting lanes the local planner was forbidden to enter -- 127 of
+2077 waypoints in a bare 24x16 m room, all of them on the perimeter, which
+includes lane 0 where the mission starts. The robot was ordered into a lane it
+could not legally occupy on the first move of every mission, and simply sat
+there. No error, no blockage, no collision: each component was behaving
+exactly as specified.
+
+Raising `safety_margin` from 0.15 to 0.35 to close the gap described above made
+this strictly worse, taking the rejection radius from 0.47 m to 0.67 m and
+turning perimeter lanes from barely drivable into impossible. A correct fix to
+one component silently broke another, because the coupling was never written
+down.
+
+Coverage now plans with `planning_clearance`, which must equal the local
+planner's `robot_radius + safety_margin`. Both profile YAMLs carry the value
+with a comment pointing at the parameter it has to track. The invariant is
+enforced by `CoveragePlanner.EveryLaneIsDrivableByTheLocalPlanner`, which
+plans a room and asserts that no waypoint lands inside the local planner's
+rejection radius.
+
+The general rule: **when two components both encode a physical limit, one of
+them must derive it from the other.** Two independently tuned copies of the
+same number will drift, and the symptom is not a crash but a robot that does
+nothing while every log stays clean.
+
 ## Known limitations
 
 - The scan matcher is a brute-force correlative search, coarse-to-fine. It is

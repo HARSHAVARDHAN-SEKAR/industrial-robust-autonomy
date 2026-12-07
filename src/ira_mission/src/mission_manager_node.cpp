@@ -87,6 +87,14 @@ public:
     cov_cfg_.robot_radius = declare_parameter<double>("robot_radius", 0.32);
     cov_cfg_.lane_overlap = declare_parameter<double>("lane_overlap", 0.12);
     cov_cfg_.waypoint_spacing = declare_parameter<double>("waypoint_spacing", 0.35);
+    // Lanes must be planned with the clearance the LOCAL PLANNER enforces, not
+    // the robot's physical radius. The local planner rejects any rollout that
+    // comes within its own robot_radius + safety_margin of an obstacle, so a
+    // lane planned at the physical radius alone is undrivable by construction:
+    // the robot stops at the start of it and reports nothing wrong. Keep this
+    // in step with local_planner.safety_margin in the profile YAML.
+    cov_cfg_.planning_clearance = declare_parameter<double>(
+      "planning_clearance", cov_cfg_.robot_radius + 0.35);
     cov_cfg_.min_lane_length = declare_parameter<double>("min_lane_length", 0.8);
 
     dock_x_ = declare_parameter<double>("dock_x", 1.2);

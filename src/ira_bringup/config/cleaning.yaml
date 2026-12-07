@@ -107,6 +107,10 @@ mission_manager:
     tool_width: 0.55
     robot_radius: 0.32
     lane_overlap: 0.12
+    # MUST equal local_planner.robot_radius + local_planner.safety_margin
+    # above. Lanes planned any tighter cannot be driven: the local planner
+    # refuses every rollout into them and the robot stalls at lane 0.
+    planning_clearance: 0.67
     waypoint_spacing: 0.35
     min_lane_length: 0.8
     dock_x: 1.2

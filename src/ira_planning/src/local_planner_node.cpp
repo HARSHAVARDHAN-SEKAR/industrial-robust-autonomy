@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -96,10 +97,25 @@ private:
       wp.lane = static_cast<int>(std::lround(ps.pose.position.z));
       path_.push_back(wp);
     }
+    // Resume from the waypoint nearest the robot, not from waypoint 0. A new
+    // plan arrives after a recovery (a lane was skipped and the mission
+    // re-planned the remaining area). Starting at index 0 sends the robot all
+    // the way back to the bottom-left start to re-approach the plan -- the
+    // "replanning from the start" backtrack. Starting at the nearest waypoint
+    // lets it carry on from where it already is.
     path_index_ = 0;
+    if (!path_.empty()) {
+      double best = std::numeric_limits<double>::max();
+      for (size_t i = 0; i < path_.size(); ++i) {
+        const double dx = path_[i].x - pose_.x, dy = path_[i].y - pose_.y;
+        const double d2 = dx * dx + dy * dy;
+        if (d2 < best) {best = d2; path_index_ = i;}
+      }
+    }
     blocked_since_ = -1.0;
     goal_announced_ = false;
-    RCLCPP_INFO(get_logger(), "new plan with %zu waypoints", path_.size());
+    RCLCPP_INFO(get_logger(), "new plan with %zu waypoints, resuming at %zu",
+      path_.size(), path_index_);
   }
 
   void onPose(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)

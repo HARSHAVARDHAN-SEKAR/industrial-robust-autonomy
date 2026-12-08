@@ -191,14 +191,22 @@ private:
 
   void buildWarehouse()
   {
-    // Shelving aisles -- the structural, permanent part of the map.
-    for (double x = 3.0; x < world_width_ - 3.0; x += 4.0) {
-      fillBox(truth_map_, x, 4.0, 0.7, 7.0);
-    }
-    // Pillars.
-    for (double x = 5.0; x < world_width_ - 2.0; x += 6.0) {
-      fillBox(truth_map_, x, 13.0, 0.4, 0.4);
-    }
+    // An open service floor -- the kind of space a cleaning AMR actually works
+    // (a mall concourse, an airport hall, a hospital floor): mostly open, with
+    // a scatter of freestanding islands and pillars and wide aisles between
+    // them. This is deliberately NOT a dense shelving maze. Full-height shelves
+    // chop every coverage lane into pieces on opposite sides of a shelf, so the
+    // robot spends its mission routing the long way around shelf after shelf
+    // and covers almost nothing; an open floor sweeps in long boustrophedon
+    // lanes the way real coverage works, and the islands still give the local
+    // planner and the lifelong map real obstacles to handle.
+    const double structural[][4] = {
+      {4.0, 3.5, 1.6, 1.1}, {4.5, 10.5, 1.4, 1.2}, {9.0, 6.5, 2.2, 1.3},
+      {13.0, 3.0, 1.1, 1.1}, {14.0, 11.0, 1.6, 1.1}, {18.5, 5.0, 1.2, 2.2},
+      {19.5, 11.5, 1.1, 1.1}, {7.0, 12.5, 0.4, 0.4}, {11.5, 2.3, 0.4, 0.4},
+      {21.0, 8.0, 0.5, 0.5}
+    };
+    for (const auto & s : structural) {fillBox(truth_map_, s[0], s[1], s[2], s[3]);}
     // Movable furniture: boxes that are NOT in the prior map, so the robot
     // discovers them by LiDAR, the lifelong map learns them, and the local
     // planner routes around them. Placement matters: a box must leave a
@@ -210,8 +218,8 @@ private:
     // each side) so the robot meets them and goes around, which is the
     // behaviour the demo is meant to show.
     movable_boxes_ = {
-      {9.0, 5.0, 0.5, 0.5},     // aisle between the x=7.7 and x=11 shelves
-      {16.5, 6.0, 0.5, 0.5},    // aisle between the x=15.7 and x=19 shelves
+      {9.0, 5.0, 0.5, 0.5},     // open floor, left of centre
+      {16.5, 6.0, 0.5, 0.5},    // open floor, right of centre
       {17.0, 12.5, 0.8, 0.8},   // top open area
       {9.5, 13.0, 1.0, 0.6}     // top open area
     };

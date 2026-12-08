@@ -200,11 +200,12 @@ private:
     // and covers almost nothing; an open floor sweeps in long boustrophedon
     // lanes the way real coverage works, and the islands still give the local
     // planner and the lifelong map real obstacles to handle.
+    // Sized for the 16 x 10 m demo floor: a few small islands with wide aisles
+    // so the sweep runs in long, mostly-unbroken lanes and finishes in a few
+    // minutes. Keep them clear of the start corner (2, 2) and the dock (1.2).
     const double structural[][4] = {
-      {4.0, 3.5, 1.6, 1.1}, {4.5, 10.5, 1.4, 1.2}, {9.0, 6.5, 2.2, 1.3},
-      {13.0, 3.0, 1.1, 1.1}, {14.0, 11.0, 1.6, 1.1}, {18.5, 5.0, 1.2, 2.2},
-      {19.5, 11.5, 1.1, 1.1}, {7.0, 12.5, 0.4, 0.4}, {11.5, 2.3, 0.4, 0.4},
-      {21.0, 8.0, 0.5, 0.5}
+      {4.5, 3.2, 1.2, 1.0}, {10.5, 2.6, 1.2, 1.2},
+      {6.8, 6.6, 1.5, 1.0}, {12.2, 6.6, 1.2, 1.2}
     };
     for (const auto & s : structural) {fillBox(truth_map_, s[0], s[1], s[2], s[3]);}
     // Movable furniture: boxes that are NOT in the prior map, so the robot
@@ -218,10 +219,8 @@ private:
     // each side) so the robot meets them and goes around, which is the
     // behaviour the demo is meant to show.
     movable_boxes_ = {
-      {9.0, 5.0, 0.5, 0.5},     // open floor, left of centre
-      {16.5, 6.0, 0.5, 0.5},    // open floor, right of centre
-      {17.0, 12.5, 0.8, 0.8},   // top open area
-      {9.5, 13.0, 1.0, 0.6}     // top open area
+      {8.3, 4.6, 0.5, 0.5},     // open floor, left of centre
+      {13.2, 4.4, 0.5, 0.5}     // open floor, right of centre
     };
     for (const auto & b : movable_boxes_) {fillBox(truth_map_, b[0], b[1], b[2], b[3]);}
 

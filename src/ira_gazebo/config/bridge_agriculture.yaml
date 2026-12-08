@@ -8,32 +8,32 @@
 - ros_topic_name: "scan"
   gz_topic_name: "scan"
   ros_type_name: "sensor_msgs/msg/LaserScan"
-  gz_type_name: "gz.msgs.LaserScan"
+  gz_type_name: "ignition.msgs.LaserScan"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "imu"
   gz_topic_name: "imu"
   ros_type_name: "sensor_msgs/msg/Imu"
-  gz_type_name: "gz.msgs.IMU"
+  gz_type_name: "ignition.msgs.IMU"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "odom"
   gz_topic_name: "odom"
   ros_type_name: "nav_msgs/msg/Odometry"
-  gz_type_name: "gz.msgs.Odometry"
+  gz_type_name: "ignition.msgs.Odometry"
   direction: GZ_TO_ROS
 
 # Ground truth for the benchmark only; no autonomy node subscribes to it.
 - ros_topic_name: "ground_truth"
   gz_topic_name: "ground_truth"
   ros_type_name: "nav_msgs/msg/Odometry"
-  gz_type_name: "gz.msgs.Odometry"
+  gz_type_name: "ignition.msgs.Odometry"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "joint_states"
   gz_topic_name: "joint_states"
   ros_type_name: "sensor_msgs/msg/JointState"
-  gz_type_name: "gz.msgs.Model"
+  gz_type_name: "ignition.msgs.Model"
   direction: GZ_TO_ROS
 
 # The odom -> base_link TF the DiffDrive plugin emits. ira_sim broadcasts the
@@ -41,26 +41,26 @@
 - ros_topic_name: "tf"
   gz_topic_name: "tf_gz"
   ros_type_name: "tf2_msgs/msg/TFMessage"
-  gz_type_name: "gz.msgs.Pose_V"
+  gz_type_name: "ignition.msgs.Pose_V"
   direction: GZ_TO_ROS
 
 # The only ROS -> GZ direction: velocity commands from safety_monitor.
 - ros_topic_name: "cmd_vel"
   gz_topic_name: "cmd_vel"
   ros_type_name: "geometry_msgs/msg/Twist"
-  gz_type_name: "gz.msgs.Twist"
+  gz_type_name: "ignition.msgs.Twist"
   direction: ROS_TO_GZ
 
 - ros_topic_name: "camera/image_raw"
   gz_topic_name: "camera/image"
   ros_type_name: "sensor_msgs/msg/Image"
-  gz_type_name: "gz.msgs.Image"
+  gz_type_name: "ignition.msgs.Image"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "camera/depth"
   gz_topic_name: "camera/depth_image"
   ros_type_name: "sensor_msgs/msg/Image"
-  gz_type_name: "gz.msgs.Image"
+  gz_type_name: "ignition.msgs.Image"
   direction: GZ_TO_ROS
 
 # GNSS. gz publishes a NavSatFix; gnss_odom_node converts it to the
@@ -68,5 +68,5 @@
 - ros_topic_name: "gnss/fix"
   gz_topic_name: "navsat"
   ros_type_name: "sensor_msgs/msg/NavSatFix"
-  gz_type_name: "gz.msgs.NavSat"
+  gz_type_name: "ignition.msgs.NavSat"
   direction: GZ_TO_ROS

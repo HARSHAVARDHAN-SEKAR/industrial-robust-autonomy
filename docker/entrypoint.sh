@@ -19,7 +19,7 @@ if ls /usr/local/lib/libgtsam.so* >/dev/null 2>&1 || \
 else
   GTSAM="no (built-in Gauss-Newton optimiser)"
 fi
-command -v gz >/dev/null 2>&1 && GAZEBO="yes" || GAZEBO="no"
+{ command -v gz >/dev/null 2>&1 || command -v ign >/dev/null 2>&1; } && GAZEBO="yes" || GAZEBO="no"
 python3 -c "import carla" >/dev/null 2>&1 && CARLA="client installed" || CARLA="client not installed"
 python3 -c "from pxr import Usd" >/dev/null 2>&1 && USD="yes (SDF->USD converter ready)" || USD="no"
 

@@ -112,8 +112,8 @@
                params="wheel_separation wheel_radius max_linear:=0.6 max_angular:=1.2
                        left:=left_wheel_joint right:=right_wheel_joint">
     <gazebo>
-      <plugin filename="gz-sim-diff-drive-system"
-              name="gz::sim::systems::DiffDrive">
+      <plugin filename="ignition-gazebo-diff-drive-system"
+              name="ignition::gazebo::systems::DiffDrive">
         <left_joint>${left}</left_joint>
         <right_joint>${right}</right_joint>
         <wheel_separation>${wheel_separation}</wheel_separation>
@@ -128,8 +128,8 @@
         <max_angular_velocity>${max_angular}</max_angular_velocity>
       </plugin>
 
-      <plugin filename="gz-sim-joint-state-publisher-system"
-              name="gz::sim::systems::JointStatePublisher">
+      <plugin filename="ignition-gazebo-joint-state-publisher-system"
+              name="ignition::gazebo::systems::JointStatePublisher">
         <topic>joint_states</topic>
         <joint_name>${left}</joint_name>
         <joint_name>${right}</joint_name>
@@ -141,8 +141,8 @@
   <xacro:macro name="gz_skid_drive"
                params="wheel_separation wheel_radius max_linear:=1.0 max_angular:=0.9">
     <gazebo>
-      <plugin filename="gz-sim-diff-drive-system"
-              name="gz::sim::systems::DiffDrive">
+      <plugin filename="ignition-gazebo-diff-drive-system"
+              name="ignition::gazebo::systems::DiffDrive">
         <left_joint>left_wheel_joint</left_joint>
         <left_joint>rear_left_wheel_joint</left_joint>
         <right_joint>right_wheel_joint</right_joint>
@@ -159,8 +159,8 @@
         <max_angular_velocity>${max_angular}</max_angular_velocity>
       </plugin>
 
-      <plugin filename="gz-sim-joint-state-publisher-system"
-              name="gz::sim::systems::JointStatePublisher">
+      <plugin filename="ignition-gazebo-joint-state-publisher-system"
+              name="ignition::gazebo::systems::JointStatePublisher">
         <topic>joint_states</topic>
         <joint_name>left_wheel_joint</joint_name>
         <joint_name>right_wheel_joint</joint_name>
@@ -173,8 +173,8 @@
   <!-- Ground-truth pose, for the benchmark only. No autonomy node reads it. -->
   <xacro:macro name="gz_odometry_truth">
     <gazebo>
-      <plugin filename="gz-sim-odometry-publisher-system"
-              name="gz::sim::systems::OdometryPublisher">
+      <plugin filename="ignition-gazebo-odometry-publisher-system"
+              name="ignition::gazebo::systems::OdometryPublisher">
         <odom_frame>map</odom_frame>
         <robot_base_frame>base_link</robot_base_frame>
         <odom_topic>ground_truth</odom_topic>

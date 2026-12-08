@@ -108,7 +108,7 @@ def generate_launch_description():
 
         # ------------------------------------------------------------ gz-sim
         ExecuteProcess(
-            cmd=['gz', 'sim', gz_args, world_file],
+            cmd=['ign', 'gazebo', gz_args, world_file],
             output='screen',
             shell=True),
 

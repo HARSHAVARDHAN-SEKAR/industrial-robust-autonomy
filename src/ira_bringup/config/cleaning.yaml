@@ -79,7 +79,7 @@ lifelong_map:
 
 local_planner:
   ros__parameters:
-    max_linear: 0.55
+    max_linear: 0.70
     max_angular: 1.1
     lookahead: 0.55
     goal_tolerance: 0.22
@@ -131,13 +131,14 @@ mission_manager:
 safety_monitor:
   ros__parameters:
     stop_distance: 0.40
-    slow_distance: 1.00
-    # +-40 deg. At the 1.00 m slow distance this spans +-0.84 m laterally,
-    # already generous for a 0.32 m robot. The previous 0.9 rad (+-52 deg)
-    # throttled for returns the robot would pass well to the side of.
+    slow_distance: 0.60
+    # +-40 deg. At the 0.60 m slow distance this spans +-0.39 m laterally,
+    # enough for a 0.32 m robot without braking for every island it passes a
+    # half-metre clear of -- the 1.00 m zone kept it in permanent slow-mode on
+    # the open floor and halved the sweep rate.
     front_half_angle: 0.7
     cmd_timeout: 0.6
-    max_linear: 0.6
+    max_linear: 0.70
 
 pose_graph:
   ros__parameters:

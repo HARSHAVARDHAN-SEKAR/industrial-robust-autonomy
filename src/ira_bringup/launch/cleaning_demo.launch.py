@@ -39,7 +39,7 @@ def generate_launch_description():
                 'rviz': LaunchConfiguration('rviz'),
                 'record_metrics': LaunchConfiguration('record_metrics'),
                 'run_label': LaunchConfiguration('run_label'),
-                'num_people': LaunchConfiguration('num_people'),
+                'num_people_override': LaunchConfiguration('num_people'),
             }.items(),
         ),
     ])

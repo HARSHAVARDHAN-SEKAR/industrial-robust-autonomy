@@ -41,6 +41,11 @@ struct ControllerConfig
   /// When blocked, how many waypoints ahead to search for a reachable one
   /// before giving up and pivoting. Bounds the "skip stranded segment" scan.
   std::size_t max_skip_waypoints{80};
+  /// Heading error [rad] above which the robot turns in place at full rate
+  /// instead of creeping forward through the turn. ~0.9 rad (50 deg) keeps
+  /// ordinary lane-tracking in the smooth DWA path and only snaps the sharp
+  /// lane-end U-turns and corner escapes.
+  double pivot_heading_error{0.9};
 };
 
 struct Twist2D
@@ -184,11 +189,23 @@ public:
 
     // --- Safety gate --------------------------------------------------------
     dbg.nearest_obstacle = obstacles.distanceTo(pose.x, pose.y);
-    const double stop_d = cfg_.robot_radius + cfg_.clearance_stop;
 
     const double v_max = std::max(0.0, cfg_.max_linear * clamp01(speed_scale));
     if (v_max <= 1e-6) {
       return cmd;   // health supervisor commanded a stop
+    }
+
+    // --- Brisk in-place pivot for large heading changes ---------------------
+    // At a lane-end U-turn the target is ~180 deg away. Creeping forward at
+    // min_linear while slowly yawing reads as "stuck spinning in the corner"
+    // and barely advances. A round differential-drive robot can spin in place
+    // for free (its footprint never moves), so when the heading error is large
+    // just turn on the spot at full rate, then drive once roughly aligned. This
+    // is how a real coverage robot flips between lanes.
+    if (std::fabs(dbg.heading_error) > cfg_.pivot_heading_error) {
+      cmd.v = 0.0;
+      cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * cfg_.max_angular;
+      return cmd;
     }
 
     // --- Sample candidate (v, omega) pairs and score them -------------------
@@ -262,8 +279,11 @@ public:
       // picked up next cycle by the normal lookahead.
       dbg.blocked = true;
       cmd.v = 0.0;
-      cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * cfg_.max_angular * 0.5;
-      if (dbg.nearest_obstacle < stop_d * 0.7) {cmd.omega = 0.0;}
+      // Spin in place to find a clear heading. A round footprint does not
+      // sweep any new area while rotating, so this is safe even hard against
+      // an obstacle -- the previous code zeroed omega here and the robot froze,
+      // wedged in the corner, until the mission timed the lane out.
+      cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * cfg_.max_angular;
       return cmd;
     }
 

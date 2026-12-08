@@ -267,8 +267,11 @@ public:
       return cmd;
     }
 
-    // Slow down for sharp turns so the tool tracks the lane properly.
-    const double turn_penalty = 1.0 / (1.0 + 2.0 * std::fabs(best.omega));
+    // Ease off for sharp turns so the tool tracks the lane, but only gently:
+    // a unicycle makes small steering corrections continuously, and a steep
+    // penalty here throttles the robot to a crawl on straight lanes (the
+    // 2.0 coefficient capped the sweep near 0.2 m/s whatever max_linear was).
+    const double turn_penalty = 1.0 / (1.0 + 0.8 * std::fabs(best.omega));
     best.v = std::max(cfg_.min_linear, best.v * turn_penalty);
     if (std::fabs(dbg.heading_error) > 1.0) {
       best.v = std::min(best.v, cfg_.min_linear);   // turn nearly in place

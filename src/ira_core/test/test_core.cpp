@@ -655,6 +655,11 @@ TEST(CoveragePlanner, OverlapIsAccounted)
   planner.markCovered(5.0, 4.0);
   const size_t fresh_second = planner.markCovered(5.0, 4.0);
   EXPECT_EQ(fresh_second, 0u);
+  // Overlap counts only when a cell is re-covered from a *different* pass
+  // (robot >= ~0.6*tool_width = 6 cells away), so re-stamping the same spot
+  // above does not count. Mark once more ~0.35 m aside: the two tool discs
+  // still share cells, now re-covered from a distinct position.
+  planner.markCovered(5.35, 4.0);
   EXPECT_GT(planner.stats().overlap_events, 0u);
 }
 

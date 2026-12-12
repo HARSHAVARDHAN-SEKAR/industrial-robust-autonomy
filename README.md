@@ -15,12 +15,11 @@
 
 *Same autonomy stack, two views: Gazebo (gz-sim) physics alongside the live SLAM map / coverage grid / plan in RViz. The robot maps, localizes, sweeps the floor, avoids moving people, backs out of wall wedges, and completes the mission.*
 
-<!-- SCREENSHOTS: add docs/media/coverage_rviz.png and docs/media/gazebo_warehouse.png, then uncomment.
-     If you push without adding those two files, DELETE this table so there are no broken image links.
-| 2D coverage (RViz) | Gazebo world |
-|---|---|
-| ![coverage](docs/media/coverage_rviz.png) | ![gazebo](docs/media/gazebo_warehouse.png) |
--->
+### Live coverage (RViz)
+
+![RViz top-down — coverage grid, static map, plan and tracked people](docs/media/coverage_rviz.png)
+
+*Top-down RViz during a cleaning run. Pink = swept coverage; grey/black = the SLAM static map (walls, tables, shelves); the dark box top-right is the robot; the red and orange discs are moving people it tracks and avoids.*
 
 ---
 

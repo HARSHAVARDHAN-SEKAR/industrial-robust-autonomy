@@ -78,6 +78,8 @@ The **cleaning** profile (2D/3D LiDAR, RGB-D, IMU, wheel odometry) targets indoo
 
 ## 9. Results
 
+![RViz top-down of a cleaning run: pink swept coverage over the SLAM map, with tracked people (red/orange)](media/coverage_rviz.png)
+
 Representative measured outcomes (cleaning profile):
 
 | Metric | 2D simulator | Gazebo (full physics) |

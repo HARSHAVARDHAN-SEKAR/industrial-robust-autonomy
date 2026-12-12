@@ -168,6 +168,8 @@ public:
     if (cfg_.route_between_lanes) {stitchTransitions();}
 
     covered_.assign(map_.data().size(), 0);
+    mark_cx_.assign(map_.data().size(), -1000000);
+    mark_cy_.assign(map_.data().size(), -1000000);
     stats_ = CoverageStats{};
     for (size_t i = 0; i < map_.data().size(); ++i) {
       if (map_.data()[i] == CELL_FREE) {stats_.total_cells++;}
@@ -473,6 +475,14 @@ public:
     const int cr = std::max(0, static_cast<int>(std::ceil(r / map_.resolution())));
     int cx = 0, cy = 0;
     if (!map_.worldToMap(x, y, cx, cy)) {return 0;}
+    // A cell counts as overlapped only when it is re-covered from a robot
+    // position at least ~0.6*tool_width away from where it was last marked.
+    // Without this the tool disc (far wider than one control step) re-stamps
+    // every cell many times within a single pass, so overlap trivially reads
+    // ~95%. This threshold sits between the within-pass step (a few cm) and
+    // the next lane (~lane_step, ~0.48 m), so it measures real re-cleaning.
+    const int omc = std::max(1, static_cast<int>((cfg_.tool_width * 0.6) / map_.resolution()));
+    const long omc2 = static_cast<long>(omc) * static_cast<long>(omc);
     size_t fresh = 0;
     for (int dy = -cr; dy <= cr; ++dy) {
       for (int dx = -cr; dx <= cr; ++dx) {
@@ -488,9 +498,16 @@ public:
           covered_[idx] = 1;
           stats_.covered_cells++;
           fresh++;
+          mark_cx_[idx] = cx;
+          mark_cy_[idx] = cy;
         } else if (covered_[idx] == 1) {
-          covered_[idx] = 2;
-          stats_.overlap_events++;
+          const long ex = cx - mark_cx_[idx], ey = cy - mark_cy_[idx];
+          if (ex * ex + ey * ey >= omc2) {   // re-covered by a different pass
+            covered_[idx] = 2;
+            stats_.overlap_events++;
+          }
+          mark_cx_[idx] = cx;
+          mark_cy_[idx] = cy;
         }
       }
     }
@@ -554,6 +571,8 @@ private:
   GridMap route_inflated_;
   std::vector<Waypoint> waypoints_;
   std::vector<uint8_t> covered_;
+  std::vector<int32_t> mark_cx_;  ///< robot cell-x that last marked each cell
+  std::vector<int32_t> mark_cy_;  ///< robot cell-y that last marked each cell
   std::vector<int> blocked_lanes_;
   CoverageStats stats_;
   int lane_count_{0};

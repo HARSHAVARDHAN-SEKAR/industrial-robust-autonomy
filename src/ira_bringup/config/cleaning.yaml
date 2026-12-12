@@ -18,7 +18,7 @@ world_sim:
     # safety monitor's slow zone almost continuously -- the robot covered
     # 0.44% of the floor in 62 s. Use the `crowd` fault injection to test
     # density on demand rather than making it the nominal condition.
-    num_people: 3
+    num_people: 1
     start_x: 2.0
     start_y: 2.0
     start_theta: 0.0

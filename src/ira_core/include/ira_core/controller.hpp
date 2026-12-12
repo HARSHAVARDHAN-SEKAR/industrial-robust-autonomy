@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -28,6 +29,10 @@ struct ControllerConfig
   double min_linear{0.05};
   double lookahead{0.55};
   double goal_tolerance{0.22};
+  /// Capture radius for advancing past a turn waypoint (see computeCommand).
+  /// Wider than goal_tolerance so the robot commits past a lane-end U-turn
+  /// point it is pivoting beside, instead of orbiting it forever.
+  double turn_capture_radius{0.30};
   double robot_radius{0.30};
   double safety_margin{0.15};
   double sim_horizon{1.2};      ///< forward-simulation time for candidate rollouts [s]
@@ -40,12 +45,18 @@ struct ControllerConfig
   double clearance_stop{0.28};  ///< hard stop distance to the nearest return [m]
   /// When blocked, how many waypoints ahead to search for a reachable one
   /// before giving up and pivoting. Bounds the "skip stranded segment" scan.
-  std::size_t max_skip_waypoints{80};
+  std::size_t max_skip_waypoints{20};
   /// Heading error [rad] above which the robot turns in place at full rate
   /// instead of creeping forward through the turn. ~0.9 rad (50 deg) keeps
   /// ordinary lane-tracking in the smooth DWA path and only snaps the sharp
   /// lane-end U-turns and corner escapes.
   double pivot_heading_error{0.9};
+  /// Back-out recovery: once the robot has been blocked with no forward option
+  /// for reverse_after_ticks control cycles (a transient person clears much
+  /// faster), it is wedged against a wall/obstacle, so reverse at reverse_speed
+  /// to free a path instead of spinning in place until the mission times out.
+  double reverse_speed{0.18};
+  std::size_t reverse_after_ticks{25};
 };
 
 struct Twist2D
@@ -136,9 +147,18 @@ public:
     // the robot orbits it indefinitely while still reporting valid commands
     // and no blockage. Projecting onto the segment makes progress monotone:
     // once the robot is past a waypoint it stays past it, however wide it went.
+    const std::size_t dbg_start_index = path_index;
     while (path_index + 1 < path.size()) {
+      // Wider capture at a turn waypoint: it is approached while pivoting in
+      // place (v=0), so the robot never translates within the tight
+      // goal_tolerance and the segment projection never advances -- it orbits
+      // the turn forever. A capture ~lookahead commits the index past the turn
+      // as soon as the robot is near it, so the target becomes the next lane.
+      const double capture = path[path_index].is_turn
+        ? std::max(cfg_.goal_tolerance, cfg_.turn_capture_radius)
+        : cfg_.goal_tolerance;
       if (dist(pose.x, pose.y, path[path_index].x, path[path_index].y) <
-        cfg_.goal_tolerance)
+        capture)
       {
         ++path_index;
         continue;
@@ -157,6 +177,21 @@ public:
         }
       }
       break;
+    }
+    if (path_index > dbg_start_index + 3) {
+      std::fprintf(stderr,
+        "[cursor-jump] advanced %zu waypoints in ONE tick at "
+        "pose(%.2f,%.2f) idx %zu/%zu -- cursor outran the robot\n",
+        path_index - dbg_start_index, pose.x, pose.y,
+        path_index, path.size());
+    }
+    {
+      static int dbg_tick = 0;
+      if (++dbg_tick % 40 == 0) {
+        std::fprintf(stderr,
+          "[cov-dbg] idx %zu/%zu pose(%.2f,%.2f)\n",
+          path_index, path.size(), pose.x, pose.y);
+      }
     }
     if (path_index + 1 >= path.size() &&
       dist(pose.x, pose.y, path.back().x, path.back().y) < cfg_.goal_tolerance)
@@ -275,17 +310,40 @@ public:
           }
         }
       }
-      // Rotate in place away from the obstacle this cycle; the skip (if any) is
-      // picked up next cycle by the normal lookahead.
+      // Count consecutive blocked cycles (a successful skip above frees us).
+      if (dbg.skipped_unreachable) {blocked_ticks_ = 0;} else {++blocked_ticks_;}
+
+      // --- Back-out recovery -------------------------------------------------
+      // Spinning in place never frees a robot wedged against a wall or obstacle;
+      // a transient person, by contrast, clears within a second or two. So once
+      // we have been blocked for a while and the space behind us is clear,
+      // reverse out of the wedge to open a path. While actively backing out we
+      // are recovering -- not "blocked" -- so dbg.blocked stays false and the
+      // mission keeps running instead of timing the lane out (COVERING->BLOCKED).
+      if (!dbg.skipped_unreachable && blocked_ticks_ > cfg_.reverse_after_ticks) {
+        const double back = cfg_.robot_radius + 0.30;
+        const double rx = pose.x - std::cos(pose.theta) * back;
+        const double ry = pose.y - std::sin(pose.theta) * back;
+        if (obstacles.distanceTo(rx, ry) > cfg_.robot_radius + 0.10) {
+          cmd.v = -cfg_.reverse_speed;
+          cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * 0.6 * cfg_.max_angular;
+          // After a short reverse burst, retry forward; if still stuck, back out
+          // again. Cap the burst so we never reverse across the room.
+          if (blocked_ticks_ > cfg_.reverse_after_ticks + 25) {blocked_ticks_ = 0;}
+          return cmd;
+        }
+      }
+
+      // Truly wedged (rear also blocked) or not yet time to reverse: spin in
+      // place to look for a clear heading. A round footprint sweeps no new area
+      // while rotating, so this is safe even hard against an obstacle.
       dbg.blocked = true;
       cmd.v = 0.0;
-      // Spin in place to find a clear heading. A round footprint does not
-      // sweep any new area while rotating, so this is safe even hard against
-      // an obstacle -- the previous code zeroed omega here and the robot froze,
-      // wedged in the corner, until the mission timed the lane out.
       cmd.omega = (dbg.heading_error >= 0.0 ? 1.0 : -1.0) * cfg_.max_angular;
       return cmd;
     }
+
+    blocked_ticks_ = 0;   // reached here => DWA found a forward command
 
     // Ease off for sharp turns so the tool tracks the lane, but only gently:
     // a unicycle makes small steering corrections continuously, and a steep
@@ -349,6 +407,7 @@ private:
     return ((pose.x - ax) * vy - (pose.y - ay) * vx) / len * -1.0;
   }
 
+  mutable std::size_t blocked_ticks_{0};   // consecutive no-forward cycles
   ControllerConfig cfg_;
 };
 

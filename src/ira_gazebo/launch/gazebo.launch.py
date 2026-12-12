@@ -34,7 +34,7 @@ from launch.substitutions import (
     PythonExpression,
 )
 
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetParameter
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
@@ -83,6 +83,10 @@ def generate_launch_description():
     ])
 
     return LaunchDescription([
+        # Gazebo publishes sim time on /clock; every node must follow it or RViz
+        # drops TF ("timestamp earlier than cache") and the RobotModel does not
+        # display. Set use_sim_time on all nodes launched below.
+        SetParameter(name='use_sim_time', value=True),
         DeclareLaunchArgument(
             'profile', default_value='cleaning',
             choices=['cleaning', 'agriculture'],

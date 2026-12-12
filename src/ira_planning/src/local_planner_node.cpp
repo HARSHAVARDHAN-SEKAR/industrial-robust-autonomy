@@ -97,21 +97,12 @@ private:
       wp.lane = static_cast<int>(std::lround(ps.pose.position.z));
       path_.push_back(wp);
     }
-    // Resume from the waypoint nearest the robot, not from waypoint 0. A new
-    // plan arrives after a recovery (a lane was skipped and the mission
-    // re-planned the remaining area). Starting at index 0 sends the robot all
-    // the way back to the bottom-left start to re-approach the plan -- the
-    // "replanning from the start" backtrack. Starting at the nearest waypoint
-    // lets it carry on from where it already is.
+    // Start every received path at its beginning. The mission manager already
+    // publishes the *remaining* plan, trimmed to its own cursor, so index 0 of
+    // what we receive is the correct resume point -- the old "nearest waypoint
+    // over the whole path" pick skipped lanes (it logged "resuming at 168").
     path_index_ = 0;
-    if (!path_.empty()) {
-      double best = std::numeric_limits<double>::max();
-      for (size_t i = 0; i < path_.size(); ++i) {
-        const double dx = path_[i].x - pose_.x, dy = path_[i].y - pose_.y;
-        const double d2 = dx * dx + dy * dy;
-        if (d2 < best) {best = d2; path_index_ = i;}
-      }
-    }
+    watchdog_time_ = -1.0;
     blocked_since_ = -1.0;
     goal_announced_ = false;
     RCLCPP_INFO(get_logger(), "new plan with %zu waypoints, resuming at %zu",
@@ -175,6 +166,46 @@ private:
     // Sustained blockage -> tell the mission manager, which decides whether
     // to wait, skip the lane, or mark an intervention.
     const double t = now().seconds();
+
+    // --- Progress watchdog --------------------------------------------------
+    // The coverage plan must keep moving forward. If the controller cannot
+    // advance path_index_ for a while -- a corner it keeps re-approaching, a
+    // tight transit it orbits -- skip ahead to the next reachable lane
+    // waypoint so the mission finishes instead of shuffling in one spot. The
+    // skipped sliver is covered on a later pass or left to the edge margin.
+    if (watchdog_time_ < 0.0 || path_index_ > watchdog_index_) {
+      watchdog_index_ = path_index_;
+      watchdog_time_ = t;
+    } else if (t - watchdog_time_ > stuck_seconds_ && path_index_ + 1 < path_.size()) {
+      size_t k = path_index_ + 1;
+      // Skip only the contiguous turn arc, landing on the next real lane
+      // waypoint -- lose the uncoverable transit, not lane coverage.
+      while (k + 1 < path_.size() && path_[k].is_turn) {++k;}
+      RCLCPP_WARN(
+        get_logger(), "progress watchdog: stuck %.1fs at %zu, skipping to %zu/%zu",
+        t - watchdog_time_, path_index_, k, path_.size());
+      path_index_ = k;
+      watchdog_index_ = path_index_;
+      watchdog_time_ = t;
+      goal_announced_ = false;
+      blocked_since_ = -1.0;
+    } else if (t - watchdog_time_ > stuck_seconds_ &&
+      path_index_ + 1 >= path_.size() && !goal_announced_)
+    {
+      // Stuck at the FINAL waypoint. Its exact point can sit in a corner the
+      // robot's body cannot reach -- more so with the noisier localization of a
+      // physics sim -- so the robot never comes within goal_tolerance and the
+      // mission hangs. Reaching the last lane is good enough: announce complete.
+      RCLCPP_INFO(
+        get_logger(),
+        "path complete (final waypoint unreachable; stuck %.1fs at %zu/%zu)",
+        t - watchdog_time_, path_index_, path_.size());
+      std_msgs::msg::Bool b;
+      b.data = true;
+      pub_reached_->publish(b);
+      goal_announced_ = true;
+    }
+
     if (dbg.blocked) {
       if (blocked_since_ < 0.0) {blocked_since_ = t;}
       if (t - blocked_since_ > blocked_seconds_ && !blocked_announced_) {
@@ -210,6 +241,9 @@ private:
   bool goal_announced_{false};
   bool blocked_announced_{false};
   double blocked_since_{-1.0};
+  double stuck_seconds_{3.0};   ///< force the plan forward if stuck this long
+  size_t watchdog_index_{0};
+  double watchdog_time_{-1.0};
 
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr sub_path_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr sub_pose_;

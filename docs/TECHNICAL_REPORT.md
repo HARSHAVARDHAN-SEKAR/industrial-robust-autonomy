@@ -36,6 +36,10 @@ The algorithmic core (`ira_core`) is deliberately **header-only and ROS-free**, 
 
 Hard dependencies are only Eigen and standard ROS 2. GTSAM, PCL and Nav2 are optional, which keeps the base build lightweight and lets CI run in a single container with no GPU.
 
+![The ira_robot in the Gazebo warehouse world (walls, obstacle islands, boxes) used for full-physics testing](media/gazebo_warehouse.png)
+
+*Figure 1 — The differential-drive cleaning robot (`ira_robot`) in the Gazebo warehouse world, where the same autonomy core runs under full physics.*
+
 ## 3. Localization and SLAM
 
 The front end combines correlative scan matching against a likelihood field with an EKF fusing wheel odometry and IMU. The back end is a sparse Gauss–Newton pose-graph optimiser over SE(2) with analytic Jacobians, a Huber robust kernel, keyframe selection and loop-closure search. When GTSAM is present the back end uses iSAM2; otherwise it falls back to the built-in optimiser, and CI explicitly verifies that the fallback path is exercised.
@@ -64,6 +68,10 @@ Coverage uses boustrophedon (back-and-forth) lanes over the free space, executed
 - **Reverse / back-out recovery** — when the robot is blocked with no forward option for a sustained interval and its rear is clear, it reverses out of the wedge. This specifically eliminates the failure mode where a robot pinned against a wall transitions to a permanent BLOCKED state.
 - **Last-waypoint completion** — if the final waypoint is physically unreachable, the mission still declares completion rather than hanging.
 
+![RViz top-down of a cleaning run: pink swept coverage over the SLAM static map, with tracked people in red/orange](media/coverage_rviz.png)
+
+*Figure 2 — Top-down RViz during a cleaning run. Pink is swept coverage; grey/black is the SLAM static map (walls, tables, shelves); the dark box is the robot; the red/orange discs are moving people it tracks and avoids.*
+
 ## 6. Lifelong mapping and dynamic rejection
 
 People and transient objects are detected and excluded from the persistent map instead of being fused in as permanent geometry. This prevents a crowd from corrupting the cleaning map and keeps the static map stable across sessions, which is what makes relocalization on a later run reliable.
@@ -77,8 +85,6 @@ A 13-state mission FSM drives the full operational loop: map → localize → co
 The **cleaning** profile (2D/3D LiDAR, RGB-D, IMU, wheel odometry) targets indoor coverage with dynamic pedestrians and docking. The **agricultural** profile adds GNSS/RTK and shifts the planner to crop-row following with cross-track/heading error control, headland turns, GNSS-outage ride-through on LiDAR+IMU+odometry, and row-level mission recovery (mark a blocked row, continue, retry later). Both run the identical core.
 
 ## 9. Results
-
-![RViz top-down of a cleaning run: pink swept coverage over the SLAM map, with tracked people (red/orange)](media/coverage_rviz.png)
 
 Representative measured outcomes (cleaning profile):
 
